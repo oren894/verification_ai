@@ -1,0 +1,26 @@
+{
+  "block": "ctrl",
+  "project_name": "ctrl_uvm_environment",
+  "author": "Your Name",
+  "company": "Enics",
+  "specs": ["specs/ipu_ctrl_mas.md", "specs/*.svg"],
+  "reference_envs": [
+    "/project/test_project/users/<you>/ws/rx-uvm-env/UVM_Training"
+  ],
+  "ips": ["dv_agent"],
+  "rtl_filelist": null,
+  "smoke_test": "ctrl_smoke_test",
+  "rules": {
+    "eda": {
+      "launcher": "qrun",
+      "qrun_path": "/tools/common/wrappers/qrun",
+      "cpus": 1,
+      "mem": "5G",
+      "max_parallel": 10
+    },
+    "gates": { "stages": ["al", "vp"] },
+    "review": { "max_rounds": 3 },
+    "loops": { "coverage_goal_percent": 100 },
+    "agents_runtime": { "model": "opus" }
+  }
+}

@@ -1,0 +1,246 @@
+"""Project configuration and the rule system.
+
+A project is a directory with `vai.json`. Rules are named entries in its
+`rules` section: some are text the agents read (shared/rules/<id>.md, or a
+project override file), some are settings the manager itself enforces.
+Every rule can be shown, changed, enabled or disabled; the manager refuses to
+run until the current set has been confirmed by a human, and asks again
+whenever it changes.
+"""
+
+import copy
+import datetime
+import glob
+import hashlib
+import json
+import os
+
+VAI_HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONFIG_NAME = "vai.json"
+
+# Rules whose text goes into every agent's system prompt, in this order.
+PROMPT_RULES = ["inputs", "ownership", "spec_questions", "eda", "traceability",
+                "conventions", "answer"]
+
+DEFAULT_RULES = {
+    "inputs":         {"enabled": True, "kind": "prompt", "file": None,
+                       "about": "The spec is the only source of truth; spec answers are binding."},
+    "ownership":      {"enabled": True, "kind": "prompt+enforced", "file": None,
+                       "about": "Only a file's owning role may change it; others send change requests. Enforced by snapshot/revert."},
+    "spec_questions": {"enabled": True, "kind": "prompt", "file": None,
+                       "about": "Never guess silently; raise questions, blocking ones pause the run."},
+    "eda":            {"enabled": True, "kind": "prompt+enforced", "file": None,
+                       "about": "How tools are launched. Agents may only use the vai_sim helper.",
+                       "launcher": "qrun",
+                       "qrun_path": "/tools/common/wrappers/qrun",
+                       "custom_template": "",
+                       "queue": "",
+                       "cpus": 1,
+                       "mem": "5G",
+                       "max_parallel": 10,
+                       "simulator": "xrun",
+                       "sim_flags": "-uvm +define+UVM_PACKER_MAX_BYTES=10000",
+                       "coverage_flags": "-coverage all -covoverwrite",
+                       "pass_pattern": "S U C C E S S",
+                       "job_timeout_s": 7200,
+                       "imc": "imc",
+                       "coverage_tcl": [
+                           "merge {runs} -out {merged} -overwrite -metrics all",
+                           "load -run {merged}",
+                           "report -summary -metrics covergroup -out {report}"
+                       ],
+                       "coverage_tcl_verified": False},
+    "traceability":   {"enabled": True, "kind": "prompt", "file": None,
+                       "about": "Every artifact names the AL IDs it serves."},
+    "conventions":    {"enabled": True, "kind": "prompt", "file": None,
+                       "about": "Write like the reference environments.",
+                       "conventions_file": None},
+    "answer":         {"enabled": True, "kind": "prompt", "file": None,
+                       "about": "Structured, honest answers; rule changes are proposed, never taken."},
+    "review":         {"enabled": True, "kind": "enforced",
+                       "about": "Review loops: max rounds before escalating to a human.",
+                       "max_rounds": 3, "change_request_max_iterations": 10},
+    "gates":          {"enabled": True, "kind": "enforced",
+                       "about": "Stages that wait for human sign-off when done.",
+                       "stages": ["al", "vp"]},
+    "loops":          {"enabled": True, "kind": "enforced",
+                       "about": "Debug and coverage-closure iteration limits and goal.",
+                       "max_debug_iterations": 5, "max_closure_iterations": 5,
+                       "coverage_goal_percent": 100},
+    "budget":         {"enabled": False, "kind": "enforced",
+                       "about": "Stop when spend reaches a limit (USD).",
+                       "usd_total": None, "usd_per_run": None},
+    "dashboard":      {"enabled": True, "kind": "enforced",
+                       "about": "Per-project progress web page (static file, rewritten on every change) "
+                                "and the interactive dashboard's address.",
+                       "static_file": "vai_dashboard.html", "refresh_s": 30,
+                       "host": "127.0.0.1", "port": 8765, "serve_during_run": False},
+    "agents_runtime": {"enabled": True, "kind": "enforced",
+                       "about": "How agent runs are launched.",
+                       "claude": "claude", "model": "opus", "effort": "",
+                       "models": {}, "run_timeout_s": 10800},
+}
+
+DEFAULT_CONFIG = {
+    "block": "blk",
+    "project_name": "blk_uvm_environment",
+    "author": "",
+    "company": "",
+    "specs": ["specs/*"],
+    "reference_envs": [],
+    "ips": ["dv_agent"],
+    "rtl_filelist": None,
+    "smoke_test": None,
+    "rules": DEFAULT_RULES,
+}
+
+
+class Project:
+    def __init__(self, root):
+        self.root = os.path.abspath(root)
+        path = os.path.join(self.root, CONFIG_NAME)
+        if not os.path.exists(path):
+            raise SystemExit(f"No {CONFIG_NAME} in {self.root}. Run: vmanager.py init {self.root}")
+        with open(path) as f:
+            raw = json.load(f)
+        self.raw = raw
+        self.cfg = merge_defaults(raw)
+        with open(os.path.join(VAI_HOME, "manager", "roles.json")) as f:
+            roles = json.load(f)
+        roles.pop("_comment", None)
+        self.roles = roles
+
+    # ---- paths -------------------------------------------------------------
+    @property
+    def block(self):
+        return self.cfg["block"]
+
+    def path(self, *parts):
+        return os.path.join(self.root, *parts)
+
+    def vai_dir(self, *parts):
+        p = self.path(".vai", *parts)
+        os.makedirs(os.path.dirname(p) if parts else p, exist_ok=True)
+        return p
+
+    def rule(self, rule_id):
+        return self.cfg["rules"][rule_id]
+
+    def rule_on(self, rule_id):
+        return self.cfg["rules"].get(rule_id, {}).get("enabled", False)
+
+    def save(self):
+        with open(self.path(CONFIG_NAME), "w") as f:
+            json.dump(self.raw, f, indent=2)
+            f.write("\n")
+
+    # ---- inputs -------------------------------------------------------------
+    def expand(self, patterns):
+        out = []
+        for p in patterns:
+            full = p if os.path.isabs(p) else self.path(p)
+            hits = sorted(glob.glob(full))
+            out.extend(hits if hits else [])
+        return out
+
+    def specs(self):
+        return self.expand(self.cfg["specs"])
+
+    def al_file(self):
+        return self.path("docs", "al", f"{self.block}_attribute_list.md")
+
+    def vp_file(self):
+        return self.path("docs", "vp", f"{self.block}_verification_plan.md")
+
+    def conventions_file(self):
+        c = self.rule("conventions").get("conventions_file")
+        if c:
+            return c if os.path.isabs(c) else self.path(c)
+        return os.path.join(VAI_HOME, "shared", "conventions.md")
+
+    def ip_dirs(self):
+        return self.expand(self.cfg.get("ips", []))
+
+    def sim_helper(self):
+        return f"python3 {os.path.join(VAI_HOME, 'manager', 'vai_sim.py')} --project {self.root}"
+
+    # ---- rules ---------------------------------------------------------------
+    def rule_text(self, rule_id):
+        r = self.rule(rule_id)
+        f = r.get("file")
+        if f:
+            path = f if os.path.isabs(f) else self.path(f)
+        else:
+            path = os.path.join(VAI_HOME, "shared", "rules", f"{rule_id}.md")
+        with open(path) as fh:
+            text = fh.read()
+        # Plain replacement, so braces in a user's own rule text stay untouched.
+        for key, value in self._rule_vars().items():
+            text = text.replace("{" + key + "}", value)
+        return text
+
+    def _rule_vars(self):
+        eda = self.rule("eda")
+        launcher = eda.get("launcher", "qrun")
+        if launcher == "qrun":
+            note = (f"Jobs go to the compute grid through the lab wrapper `{eda['qrun_path']}` "
+                    "(license and slot allocation policy); the helper submits, waits and "
+                    "returns the log summary.")
+        elif launcher == "direct":
+            note = "Jobs run directly on this machine; the helper runs them and returns the log summary."
+        else:
+            note = (f"Jobs are launched with `{eda.get('custom_template', '')}`; the helper "
+                    "runs them and returns the log summary.")
+        return {
+            "sim_helper": self.sim_helper(),
+            "launcher_note": note,
+            "conventions_file": self.conventions_file(),
+            "reference_envs": ", ".join(self.cfg.get("reference_envs", [])) or "none listed",
+        }
+
+    def prompt_rules(self):
+        parts = []
+        for rid in PROMPT_RULES:
+            if self.rule_on(rid):
+                parts.append(f"<!-- rule:{rid} -->\n" + self.rule_text(rid).strip())
+        return "\n\n".join(parts)
+
+    def rules_fingerprint(self):
+        h = hashlib.sha256()
+        h.update(json.dumps(self.cfg["rules"], sort_keys=True).encode())
+        h.update(self.prompt_rules().encode())
+        conv = self.conventions_file()
+        if os.path.exists(conv):
+            with open(conv, "rb") as f:
+                h.update(f.read())
+        return h.hexdigest()
+
+    def rules_summary(self):
+        lines = []
+        for rid, r in self.cfg["rules"].items():
+            state = "ON " if r.get("enabled") else "off"
+            settings = {k: v for k, v in r.items()
+                        if k not in ("enabled", "kind", "about", "file")}
+            src = r.get("file") or ("shared/rules/%s.md" % rid if "prompt" in r.get("kind", "") else "-")
+            lines.append(f"[{state}] {rid:15s} {r.get('about', '')}")
+            lines.append(f"       kind={r.get('kind')}  text={src}")
+            if settings:
+                lines.append(f"       settings={json.dumps(settings)}")
+        return "\n".join(lines)
+
+
+def merge_defaults(raw):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    for k, v in raw.items():
+        if k != "rules":
+            cfg[k] = v
+    for rid, r in raw.get("rules", {}).items():
+        base = cfg["rules"].get(rid, {"enabled": True, "kind": "prompt", "file": None})
+        base = copy.deepcopy(base)
+        base.update(r)
+        cfg["rules"][rid] = base
+    return cfg
+
+
+def today_mm_yyyy():
+    return datetime.date.today().strftime("%m/%Y")

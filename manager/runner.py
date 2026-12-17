@@ -1,0 +1,186 @@
+"""Run one agent: build its prompts, launch `claude -p`, guard ownership, log."""
+
+import datetime
+import json
+import os
+import subprocess
+
+import ownership
+import schemas
+from config import VAI_HOME, today_mm_yyyy
+
+READ_TOOLS = ["Read", "Glob", "Grep"]
+SHELL_READONLY = ["Bash(ls *)", "Bash(wc *)", "Bash(diff *)",
+                  "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)"]
+
+
+class AgentError(Exception):
+    pass
+
+
+def _tools(project, access):
+    sim = f"Bash(python3 {os.path.join(VAI_HOME, 'manager', 'vai_sim.py')} *)"
+    if access == "read":
+        return READ_TOOLS, READ_TOOLS + ["Bash(ls *)"], "default"
+    builtin = READ_TOOLS + ["Edit", "Write", "Bash"]
+    return builtin, READ_TOOLS + ["Edit", "Write", sim] + SHELL_READONLY, "acceptEdits"
+
+
+def _inputs_section(project, role):
+    lines = []
+    want = role["inputs"]
+    if "specs" in want:
+        lines.append("- Specification (read all): " + ", ".join(project.specs()))
+    answers = project.path("docs", "spec_answers.md")
+    if "spec_answers" in want and os.path.exists(answers):
+        lines.append(f"- Spec answers (binding): {answers}")
+    decisions = project.path("docs", "decisions.md")
+    if os.path.exists(decisions):
+        lines.append(f"- Human decisions (binding): {decisions}")
+    if "al" in want:
+        lines.append(f"- Attribute List: {project.al_file()}")
+    if "vp" in want:
+        lines.append(f"- Verification Plan: {project.vp_file()}")
+    if "conventions" in want:
+        lines.append(f"- Conventions: {project.conventions_file()}")
+    if "reference_envs" in want and project.cfg.get("reference_envs"):
+        lines.append("- Reference environments (read-only, style source): "
+                     + ", ".join(project.cfg["reference_envs"]))
+    if "ips" in want and project.ip_dirs():
+        lines.append("- Reusable IPs (read-only): " + ", ".join(project.ip_dirs()))
+    if "env" in want:
+        lines.append(f"- The environment built so far: {project.root} (sv/, list_full.f, scripts/)")
+    return "\n".join(lines)
+
+
+def _owns(project, role):
+    return [p.replace("{b}", project.block) for p in role["owns"]]
+
+
+def build_prompt(project, role_name, task, payload=None):
+    role = project.roles[role_name]
+    owns = _owns(project, role)
+    parts = [
+        f"# Task\n\nYou are `{role_name}`.\n\n{task.strip()}",
+        "# Project\n\n"
+        f"- Root: {project.root}\n- Block prefix `<b>`: {project.block}\n"
+        f"- Project name: {project.cfg.get('project_name')}\n"
+        f"- Author: {project.cfg.get('author')}\n- Company: {project.cfg.get('company')}\n"
+        f"- Date for headers: {today_mm_yyyy()}\n"
+        f"- RTL file list: {project.cfg.get('rtl_filelist') or 'none yet (no RTL)'}",
+        "# Inputs\n\n" + _inputs_section(project, role),
+        "# Files you own\n\n" + ("\n".join(f"- `{p}`" for p in owns) if owns
+                                  else "None: you only answer with JSON. Do not create or change files."),
+    ]
+    if payload is not None:
+        parts.append("# Data for this task (JSON)\n\n```json\n"
+                     + json.dumps(payload, indent=2) + "\n```")
+    parts.append("# Answer\n\nWhen done, answer with the JSON object the schema asks for.")
+    return "\n\n".join(parts)
+
+
+def build_system(project, role_name):
+    role = project.roles[role_name]
+    with open(os.path.join(VAI_HOME, role["prompt"])) as f:
+        role_text = f.read()
+    return role_text.strip() + "\n\n# Rules\n\n" + project.prompt_rules()
+
+
+def run_agent(project, state, role_name, task, kind, payload=None, label=""):
+    """Run one agent and return its structured answer (a dict)."""
+    role = project.roles[role_name]
+    rt = project.rule("agents_runtime")
+    budget = project.rule("budget")
+    if budget.get("enabled") and budget.get("usd_total") is not None \
+            and state.d["cost_usd"] >= budget["usd_total"]:
+        raise AgentError(f"budget reached: ${state.d['cost_usd']:.2f}")
+
+    access = role["access"]
+    builtin, allowed, mode = _tools(project, "read" if access == "read" else "write")
+    model = rt.get("models", {}).get(role_name, rt.get("model", "opus"))
+
+    extra_dirs = [VAI_HOME] + list(project.cfg.get("reference_envs", []))
+    extra_dirs += [d for d in project.ip_dirs() if not d.startswith(project.root)]
+    extra_dirs += [os.path.dirname(s) for s in project.specs() if not s.startswith(project.root)]
+    extra_dirs = sorted(set(d for d in extra_dirs if os.path.isdir(d)))
+    deny = []
+    for d in extra_dirs:
+        deny += [f"Edit(/{d}/**)", f"Write(/{d}/**)"]
+    settings = {"permissions": {"deny": deny}}
+
+    owns = _owns(project, role)
+    prompt = build_prompt(project, role_name, task, payload)
+    system = build_system(project, role_name)
+
+    for attempt in (1, 2):
+        cmd = [rt.get("claude", "claude"), "-p",
+               "--output-format", "json",
+               "--json-schema", json.dumps(schemas.BY_KIND[kind]),
+               "--append-system-prompt", system,
+               "--model", model,
+               "--tools", ",".join(builtin),
+               "--allowedTools", " ".join(allowed),
+               "--permission-mode", mode,
+               "--settings", json.dumps(settings)]
+        if rt.get("effort"):
+            cmd += ["--effort", rt["effort"]]
+        if budget.get("enabled") and budget.get("usd_per_run"):
+            cmd += ["--max-budget-usd", str(budget["usd_per_run"])]
+        for d in extra_dirs:
+            cmd += ["--add-dir", d]
+
+        before = ownership.snapshot(project.root)
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        print(f"  -> {role_name} [{label or kind}] (model {model}) ...", flush=True)
+        try:
+            proc = subprocess.run(cmd, input=prompt, cwd=project.root, capture_output=True,
+                                  text=True, timeout=rt.get("run_timeout_s", 10800))
+        except subprocess.TimeoutExpired:
+            ownership.enforce(project.root, before, owns)
+            raise AgentError(f"{role_name} timed out")
+        allowed_changes, violations = ownership.enforce(project.root, before, owns)
+
+        log = {"role": role_name, "label": label, "kind": kind, "attempt": attempt,
+               "prompt": prompt, "returncode": proc.returncode,
+               "stderr": proc.stderr[-4000:], "changes": allowed_changes,
+               "violations": violations}
+        try:
+            out = json.loads(proc.stdout)
+        except ValueError:
+            log["stdout"] = proc.stdout[-4000:]
+            _write_log(project, stamp, role_name, log)
+            raise AgentError(f"{role_name} returned no JSON (rc {proc.returncode}): "
+                             f"{proc.stderr[-500:]}")
+        log["result"] = out
+        _write_log(project, stamp, role_name, log)
+
+        state.d["runs"] += 1
+        state.d["cost_usd"] += float(out.get("total_cost_usd") or 0.0)
+        state.save()
+
+        if out.get("is_error") or out.get("structured_output") is None:
+            raise AgentError(f"{role_name} failed: {out.get('subtype')} "
+                             f"{str(out.get('result'))[:500]}")
+        answer = out["structured_output"]
+        print(f"     {answer.get('summary', '')[:300]}", flush=True)
+
+        if not violations:
+            return answer
+        print(f"     ownership: reverted {len(violations)} change(s) outside {role_name}'s files",
+              flush=True)
+        if attempt == 2:
+            answer.setdefault("summary", "")
+            answer["summary"] += f" [manager: reverted out-of-ownership changes {violations}]"
+            return answer
+        prompt = (prompt + "\n\n# Ownership violation in your previous attempt\n\n"
+                  "These changes were outside your files and were reverted: "
+                  + ", ".join(f"{p} ({k})" for p, k in violations)
+                  + ". Redo the task touching only your files; put what you need from others "
+                    "in change_requests.")
+    return answer
+
+
+def _write_log(project, stamp, role_name, log):
+    path = project.vai_dir("logs", f"{stamp}_{role_name}.json")
+    with open(path, "w") as f:
+        json.dump(log, f, indent=2)

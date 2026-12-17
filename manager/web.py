@@ -1,0 +1,377 @@
+"""Review dashboard: progress, AL/VP, review history, and the human actions.
+
+    vmanager.py web [--host 127.0.0.1] [--port 8765]
+
+Standard library only. It reads the same state the manager writes and calls the
+same commands as the CLI (approve, reject, answer, resolve, rule-change, rules
+confirm), so the browser and the terminal are interchangeable. It binds to
+localhost by default: reach it through your VNC session or an SSH tunnel.
+"""
+
+import html
+import json
+import os
+import re
+import secrets
+import types
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pipeline
+from config import Project
+from state import State
+
+TOKEN = secrets.token_hex(16)
+
+CSS = """
+body{font-family:system-ui,sans-serif;margin:0;color:#1d2433;background:#f6f7f9}
+header{background:#1f4e78;color:#fff;padding:12px 24px;display:flex;gap:24px;align-items:center}
+header a{color:#fff;text-decoration:none;opacity:.85}header a:hover{opacity:1}
+main{max-width:1200px;margin:0 auto;padding:20px 24px}
+h1{font-size:20px;margin:0 16px 0 0}h2{font-size:18px;margin-top:28px}
+.card{background:#fff;border:1px solid #dde1e7;border-radius:8px;padding:16px;margin:12px 0}
+table{border-collapse:collapse;width:100%;font-size:14px;background:#fff}
+th,td{border:1px solid #dde1e7;padding:6px 8px;text-align:left;vertical-align:top}
+th{background:#eef2f7}
+.s-done{color:#1a7f37;font-weight:600}.s-in_progress{color:#9a6700;font-weight:600}
+.s-pending{color:#6b7280}.wait{border-left:4px solid #cf222e}
+textarea,input[type=text]{width:100%;box-sizing:border-box;font:inherit;padding:6px}
+button{background:#1f4e78;color:#fff;border:0;border-radius:6px;padding:6px 14px;cursor:pointer;margin-top:6px}
+button.secondary{background:#6b7280}
+pre,code{background:#f0f2f5;border-radius:4px}pre{padding:10px;overflow:auto}
+.muted{color:#6b7280;font-size:13px}.sev-blocker{color:#cf222e;font-weight:600}.sev-major{color:#9a6700}
+"""
+
+
+# ---------------------------------------------------------------------------
+# Minimal markdown: headings, tables, lists, code blocks, inline code/bold.
+# ---------------------------------------------------------------------------
+def _inline(text):
+    t = html.escape(text)
+    t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+    t = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", t)
+    return t
+
+
+def markdown(md):
+    out, lines, i = [], md.splitlines(), 0
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("```"):
+            block = []
+            i += 1
+            while i < len(lines) and not lines[i].startswith("```"):
+                block.append(lines[i])
+                i += 1
+            out.append("<pre>" + html.escape("\n".join(block)) + "</pre>")
+        elif re.match(r"#{1,6} ", line):
+            level = len(line.split(" ")[0])
+            out.append(f"<h{level + 1}>{_inline(line[level + 1:])}</h{level + 1}>")
+        elif line.startswith("|"):
+            rows = []
+            while i < len(lines) and lines[i].startswith("|"):
+                cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+                if not all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
+                    rows.append(cells)
+                i += 1
+            i -= 1
+            if rows:
+                head = "".join(f"<th>{_inline(c)}</th>" for c in rows[0])
+                body = "".join("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in r) + "</tr>"
+                               for r in rows[1:])
+                out.append(f"<table><tr>{head}</tr>{body}</table>")
+        elif re.match(r"\s*([-*]|\d+\.) ", line):
+            items = []
+            while i < len(lines) and re.match(r"\s*([-*]|\d+\.) ", lines[i]):
+                items.append(re.sub(r"\s*([-*]|\d+\.) ", "", lines[i], count=1))
+                i += 1
+            i -= 1
+            out.append("<ul>" + "".join(f"<li>{_inline(x)}</li>" for x in items) + "</ul>")
+        elif line.strip():
+            out.append(f"<p>{_inline(line)}</p>")
+        i += 1
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
+# Pages
+# ---------------------------------------------------------------------------
+LIVE_NAV = (("/", "Progress"), ("/doc?name=al", "AL"), ("/doc?name=vp", "VP"),
+            ("/reviews", "Reviews"), ("/doc?name=spec_questions", "Questions"),
+            ("/doc?name=decisions", "Decisions"), ("/rules", "Rules"), ("/runs", "Agent runs"))
+
+
+def page(title, body, nav_items=LIVE_NAV, refresh=None):
+    nav = "".join(f'<a href="{h}">{t}</a>' for h, t in nav_items)
+    meta = f"<meta http-equiv='refresh' content='{refresh}'>" if refresh else ""
+    return (f"<!doctype html><html><head><meta charset='utf-8'>{meta}"
+            f"<title>{html.escape(title)}</title>"
+            f"<style>{CSS}</style></head><body><header><h1>verification_ai</h1>{nav}</header>"
+            f"<main>{body}</main></body></html>")
+
+
+def _main(full_page):
+    return full_page.split("<main>", 1)[1].rsplit("</main>", 1)[0]
+
+
+def form(action, fields, button, secondary=False):
+    inner = f'<input type="hidden" name="token" value="{TOKEN}">'
+    for name, kind, label in fields:
+        if kind == "hidden":
+            inner += f'<input type="hidden" name="{name}" value="{html.escape(label)}">'
+        elif kind == "textarea":
+            inner += f'<label class="muted">{label}</label><textarea name="{name}" rows="3" required></textarea>'
+        else:
+            inner += f'<label class="muted">{label}</label><input type="text" name="{name}">'
+    cls = ' class="secondary"' if secondary else ""
+    return f'<form method="post" action="{action}">{inner}<button{cls}>{button}</button></form>'
+
+
+def progress_page(project, state, static=False):
+    rows = ""
+    for sid in pipeline.STAGE_IDS:
+        st = state.d["stages"].get(sid, {"status": "pending"})
+        detail = f"round {st['round']}" if "round" in st else \
+                 f"iteration {st['iteration']}" if "iteration" in st else ""
+        if sid == "closure" and st.get("coverage") is not None:
+            detail += f" — coverage {st['coverage']}%"
+        gate = state.d["gates"].get(sid) or ""
+        rows += (f"<tr><td>{sid}</td><td class='s-{st['status']}'>{st['status']}</td>"
+                 f"<td>{detail}</td><td>{gate}</td></tr>")
+    body = (f"<p class='muted'>{html.escape(project.root)} — block <b>{project.block}</b> — "
+            f"{state.d['runs']} agent runs — ${state.d['cost_usd']:.2f}</p>"
+            f"<h2>Waiting for you</h2>{waiting(project, state, static)}"
+            f"<h2>Stages</h2><table><tr><th>Stage</th><th>Status</th><th>Detail</th>"
+            f"<th>Gate</th></tr>{rows}</table>")
+    return page("Progress", body)
+
+
+def waiting(project, state, static=False):
+    if static:
+        items = state.blockers()
+        if state.d.get("rules_confirmed") != project.rules_fingerprint():
+            items.insert(0, "rules not confirmed: vmanager.py rules list / rules confirm")
+        if not items:
+            return "<p class='muted'>Nothing waits for you.</p>"
+        return "".join(f"<div class='card wait'><pre>{html.escape(b)}</pre></div>" for b in items)
+    cards = []
+    if state.d.get("rules_confirmed") != project.rules_fingerprint():
+        cards.append("<div class='card wait'><b>Rules not confirmed.</b> "
+                     "<a href='/rules'>Review the rules</a> first.</div>")
+    for gate, status in state.d["gates"].items():
+        if status == "pending":
+            doc = {"al": "/doc?name=al", "vp": "/doc?name=vp"}.get(gate, "/reviews")
+            cards.append(
+                f"<div class='card wait'><b>Sign-off: {gate}</b> — <a href='{doc}'>read it</a>, "
+                f"<a href='/reviews#{gate}'>see its reviews</a>."
+                + form("/approve", [("gate", "hidden", gate)], "Approve")
+                + form("/reject", [("gate", "hidden", gate),
+                                   ("comments", "textarea", "What must change (sent to the author)")],
+                       "Reject with comments", secondary=True) + "</div>")
+    for q in state.d["questions"]:
+        if q["answer"] is None:
+            tag = "BLOCKING" if q["blocking"] else "open"
+            cards.append(
+                f"<div class='card{' wait' if q['blocking'] else ''}'><b>{q['id']} ({tag})</b> from "
+                f"{q['from_role']}<br>{_inline(q['question'])}<br><span class='muted'>Spec: "
+                f"{_inline(q['spec_ref'])} — working assumption: {_inline(q['assumption'])}</span>"
+                + form("/answer", [("id", "hidden", q["id"]), ("text", "textarea", "Answer")],
+                       "Answer") + "</div>")
+    for e in state.d["escalations"]:
+        if e["status"] == "open":
+            cards.append(
+                f"<div class='card wait'><b>{e['id']} escalation</b> in {e['stage']}: "
+                f"{_inline(e['what'])}<pre>{html.escape(json.dumps(e['details'], indent=2)[:6000])}</pre>"
+                + form("/resolve", [("id", "hidden", e["id"]), ("text", "textarea", "Decision")],
+                       "Resolve") + "</div>")
+    for rc in state.d["rule_changes"]:
+        if rc["status"] == "pending":
+            cards.append(
+                f"<div class='card wait'><b>{rc['id']} rule change</b> proposed by {rc['from_role']} "
+                f"on <code>{rc['rule_id']}</code>: {_inline(rc['proposed_change'])}<br>"
+                f"<span class='muted'>Reason: {_inline(rc['reason'])}</span><br>"
+                f"Change the rule on the <a href='/rules'>Rules</a> page or CLI if you agree, then:"
+                + form("/rule-change", [("id", "hidden", rc["id"]), ("verdict", "hidden", "applied"),
+                                        ("note", "text", "Note")], "Mark applied")
+                + form("/rule-change", [("id", "hidden", rc["id"]), ("verdict", "hidden", "rejected"),
+                                        ("note", "text", "Why not")], "Reject", secondary=True)
+                + "</div>")
+    return "".join(cards) or "<p class='muted'>Nothing waits for you.</p>"
+
+
+def doc_page(project, name):
+    paths = {"al": project.al_file(), "vp": project.vp_file(),
+             "spec_questions": project.path("docs", "spec_questions.md"),
+             "spec_answers": project.path("docs", "spec_answers.md"),
+             "decisions": project.path("docs", "decisions.md")}
+    path = paths.get(name)
+    if not path or not os.path.exists(path):
+        return page(name, f"<p class='muted'>{html.escape(name)} does not exist yet.</p>")
+    with open(path) as f:
+        return page(name, f"<p class='muted'>{html.escape(path)}</p><div class='card'>"
+                          f"{markdown(f.read())}</div>")
+
+
+def reviews_page(state):
+    body = ""
+    for sid in pipeline.STAGE_IDS:
+        st = state.d["stages"].get(sid, {})
+        hist = st.get("history", [])
+        if not hist:
+            continue
+        body += f"<h2 id='{sid}'>{sid}</h2>"
+        for h in hist:
+            resp = {r["id"]: r for r in h.get("responses", [])}
+            rows = ""
+            for n in h["notes"]:
+                r = resp.get(n["id"], {})
+                rows += (f"<tr><td>{n['id']}</td><td class='sev-{n['severity']}'>{n['severity']}</td>"
+                         f"<td>{_inline(n['location'])}</td><td>{_inline(n['issue'])}<br>"
+                         f"<span class='muted'>{_inline(n['suggestion'])}</span></td>"
+                         f"<td>{_inline(n['spec_ref'])}</td>"
+                         f"<td><b>{r.get('action', '—')}</b> {_inline(r.get('detail', ''))}</td></tr>")
+            body += (f"<div class='card'><b>Round {h['round']}</b><table><tr><th>Note</th><th>Sev</th>"
+                     f"<th>Where</th><th>Issue</th><th>Spec</th><th>Author's answer</th></tr>"
+                     f"{rows}</table></div>")
+    return page("Reviews", body or "<p class='muted'>No review rounds yet.</p>")
+
+
+def rules_page(project, state):
+    ok = state.d.get("rules_confirmed") == project.rules_fingerprint()
+    body = (f"<p>Confirmed: <b>{'yes' if ok else 'NO'}</b>. Change rules with "
+            f"<code>vmanager.py rules set/edit/enable/disable</code>; the run asks again after "
+            f"any change.</p>" + ("" if ok else form("/rules-confirm", [], "Confirm these rules")))
+    for rid, r in project.cfg["rules"].items():
+        settings = {k: v for k, v in r.items() if k not in ("enabled", "kind", "about", "file")}
+        text = ""
+        if "prompt" in r.get("kind", ""):
+            text = markdown(project.rule_text(rid))
+        body += (f"<div class='card'><b>{rid}</b> — {'ON' if r.get('enabled') else 'off'} — "
+                 f"{_inline(r.get('about', ''))}<pre>{html.escape(json.dumps(settings, indent=2))}"
+                 f"</pre>{text}</div>")
+    return page("Rules", body)
+
+
+def runs_page(project):
+    logdir = project.path(".vai", "logs")
+    rows = ""
+    if os.path.isdir(logdir):
+        for name in sorted(os.listdir(logdir), reverse=True)[:200]:
+            try:
+                with open(os.path.join(logdir, name)) as f:
+                    d = json.load(f)
+            except (OSError, ValueError):
+                continue
+            res = d.get("result", {})
+            summary = (res.get("structured_output") or {}).get("summary", res.get("subtype", ""))
+            rows += (f"<tr><td>{name[:15]}</td><td>{d.get('role')}</td><td>{d.get('label')}</td>"
+                     f"<td>${float(res.get('total_cost_usd') or 0):.3f}</td>"
+                     f"<td>{len(d.get('violations', []))}</td><td>{_inline(str(summary))}</td></tr>")
+    return page("Agent runs", "<table><tr><th>When</th><th>Role</th><th>Step</th><th>Cost</th>"
+                              "<th>Ownership violations</th><th>Summary</th></tr>" + rows + "</table>")
+
+
+# ---------------------------------------------------------------------------
+# Static dashboard: one self-refreshing file per project, rewritten on every save
+# ---------------------------------------------------------------------------
+def write_static(project, state):
+    cfg = project.rule("dashboard")
+    if not cfg.get("enabled", True):
+        return
+    sections = [
+        ("progress", "Progress", _main(progress_page(project, state, static=True))),
+        ("al", "AL", _main(doc_page(project, "al"))),
+        ("vp", "VP", _main(doc_page(project, "vp"))),
+        ("reviews", "Reviews", _main(reviews_page(state))),
+        ("questions", "Questions", _main(doc_page(project, "spec_questions"))),
+        ("decisions", "Decisions", _main(doc_page(project, "decisions"))),
+        ("runs", "Agent runs", _main(runs_page(project))),
+    ]
+    body = "".join(f"<section id='{sid}'><h2>{title}</h2>{content}</section>"
+                   for sid, title, content in sections)
+    live = (f"<p class='muted'>Read-only view, refreshed every {cfg.get('refresh_s', 30)} s. "
+            f"To act from the browser: <code>vmanager.py web</code> (or <code>run --web</code>), "
+            f"port {cfg.get('port', 8765)}.</p>")
+    out = page(f"{project.block} verification", live + body,
+               nav_items=[(f"#{sid}", t) for sid, t, _ in sections],
+               refresh=cfg.get("refresh_s", 30))
+    path = project.path(cfg.get("static_file", "vai_dashboard.html"))
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(out)
+    os.replace(tmp, path)
+
+
+# ---------------------------------------------------------------------------
+# Server
+# ---------------------------------------------------------------------------
+def make_handler(project_root, commands):
+    class Handler(BaseHTTPRequestHandler):
+        def _load(self):
+            project = Project(project_root)
+            return project, State(project)
+
+        def _send(self, body, status=200):
+            data = body.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            url = urllib.parse.urlparse(self.path)
+            q = urllib.parse.parse_qs(url.query)
+            project, state = self._load()
+            if url.path == "/":
+                self._send(progress_page(project, state))
+            elif url.path == "/doc":
+                self._send(doc_page(project, q.get("name", [""])[0]))
+            elif url.path == "/reviews":
+                self._send(reviews_page(state))
+            elif url.path == "/rules":
+                self._send(rules_page(project, state))
+            elif url.path == "/runs":
+                self._send(runs_page(project))
+            else:
+                self._send(page("Not found", "<p>Not found.</p>"), 404)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", 0))
+            fields = {k: v[0] for k, v in urllib.parse.parse_qs(
+                self.rfile.read(length).decode()).items()}
+            if fields.get("token") != TOKEN:
+                self._send(page("Refused", "<p>Stale form: reload the page.</p>"), 403)
+                return
+            project, state = self._load()
+            action = self.path.lstrip("/")
+            args = types.SimpleNamespace(**fields)
+            if action == "rules-confirm":
+                args = types.SimpleNamespace(action="confirm", args=[])
+                commands["rules"](project, state, args)
+            elif action in commands:
+                commands[action](project, state, args)
+            else:
+                self._send(page("Not found", "<p>Unknown action.</p>"), 404)
+                return
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.end_headers()
+
+    return Handler
+
+
+def serve(project_root, host, port, commands, background=False):
+    server = ThreadingHTTPServer((host, port), make_handler(project_root, commands))
+    print(f"dashboard on http://{host}:{port}/" + ("" if background else "  (Ctrl-C to stop)"))
+    if background:
+        import threading
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        return server
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass

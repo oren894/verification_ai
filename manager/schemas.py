@@ -1,0 +1,118 @@
+"""JSON schemas for every kind of agent answer (passed to `claude --json-schema`)."""
+
+
+def _obj(properties, required=None):
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(required if required is not None else properties.keys()),
+        "additionalProperties": False,
+    }
+
+
+def _arr(item):
+    return {"type": "array", "items": item}
+
+
+STR = {"type": "string"}
+BOOL = {"type": "boolean"}
+
+SPEC_QUESTION = _obj({
+    "question": STR,
+    "spec_ref": STR,
+    "assumption": STR,
+    "blocking": BOOL,
+})
+
+CHANGE_REQUEST = _obj({
+    "owner_role": STR,
+    "file": STR,
+    "request": STR,
+    "reason": STR,
+})
+
+RULE_CHANGE_REQUEST = _obj({
+    "rule_id": STR,
+    "proposed_change": STR,
+    "reason": STR,
+})
+
+NOTE = _obj({
+    "id": STR,
+    "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
+    "location": STR,
+    "issue": STR,
+    "spec_ref": STR,
+    "suggestion": STR,
+})
+
+NOTE_RESPONSE = _obj({
+    "id": STR,
+    "action": {"type": "string", "enum": ["fixed", "rejected", "deferred_to_question"]},
+    "detail": STR,
+})
+
+PREVIOUS_NOTE_STATUS = _obj({
+    "id": STR,
+    "status": {"type": "string", "enum": ["resolved", "reopened", "accepted_rejection"]},
+    "comment": STR,
+})
+
+COMMON = {
+    "spec_questions": _arr(SPEC_QUESTION),
+    "change_requests": _arr(CHANGE_REQUEST),
+    "rule_change_requests": _arr(RULE_CHANGE_REQUEST),
+}
+
+AUTHOR = _obj(dict({
+    "summary": STR,
+    "status": {"type": "string", "enum": ["done", "blocked"]},
+    "files_written": _arr(STR),
+    "note_responses": _arr(NOTE_RESPONSE),
+    "compiled": {"type": "string", "enum": ["pass", "fail", "not_applicable"]},
+}, **COMMON))
+
+REVIEW = _obj(dict({
+    "summary": STR,
+    "verdict": {"type": "string", "enum": ["approve", "changes_requested"]},
+    "previous_notes": _arr(PREVIOUS_NOTE_STATUS),
+    "notes": _arr(NOTE),
+}, **COMMON))
+
+MERGE = _obj({
+    "summary": STR,
+    "merged_notes": _arr(NOTE),
+    "dropped": _arr(_obj({"id": STR, "reason": STR})),
+})
+
+CONFIRM = _obj({
+    "summary": STR,
+    "agree": BOOL,
+    "objections": _arr(_obj({
+        "id": STR,
+        "keep": BOOL,
+        "reason": STR,
+    })),
+})
+
+DEBUG = _obj(dict({
+    "summary": STR,
+    "status": {"type": "string", "enum": ["clean", "failures_triaged", "blocked"]},
+    "runs": _arr(_obj({"test": STR, "seed": STR, "result": STR})),
+    "dut_bugs": _arr(_obj({
+        "title": STR, "test": STR, "seed": STR, "evidence": STR, "spec_ref": STR,
+    })),
+    "coverage_percent": {"type": ["number", "null"]},
+    "coverage_holes": _arr(_obj({
+        "al_id": STR, "coverpoint": STR, "detail": STR,
+        "owner_role": {"type": "string", "enum": ["sequences_author", "coverage_author"]},
+    })),
+}, **COMMON))
+
+BY_KIND = {
+    "author": AUTHOR,
+    "review": REVIEW,
+    "merge": MERGE,
+    "confirm": CONFIRM,
+    "debug": DEBUG,
+}

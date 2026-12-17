@@ -1,0 +1,72 @@
+# Status and handoff
+
+Where the project stands, for whoever continues it (human or a new Claude
+session, which has none of the history that built it).
+
+## Goal (from the owner)
+
+Full autonomy in verification: a verification engineer gives only the
+architecture document (sometimes a MAS); a team of agents run by a manager
+writes the AL, the VP and the UVM environment, runs it, debugs it and closes
+coverage. Requirements the owner set:
+
+- Roles and inputs: AL author (spec only); **two** AL reviewers who review,
+  discuss together and send one agreed list, looping until all agree (only the
+  AL gets two); VP author (spec + AL) and VP reviewer; coverage author (AL + VP,
+  every AL ID into coverage); reference-model author + reviewer; UVM agents
+  author (only agents not already in the IPs); sequences author + reviewer;
+  environment author + environment guide (guide only gives notes).
+- **Only the agent that made a file may change it**; others send notes or
+  change requests.
+- The environment follows the owner's previous environments
+  (`rx-uvm-env/UVM_Training`, the CTRL environment): see `shared/conventions.md`.
+- **Rules are checked, asked and changeable**: nothing is hard-coded policy;
+  e.g. the lab `qrun` wrapper is the default `eda.launcher`, not a fixed rule.
+- **Every project gets a progress web page** (AL, VP, reviews, progress) and a
+  dashboard where the human reviews and decides.
+- Added on the owner's agreement: run/debug agent, SVA author + reviewer,
+  coverage reviewer, spec-question channel, deadlock limits with escalation,
+  human gates on AL and VP, compile gate before hand-off, coverage-closure loop.
+
+## Design decisions
+
+- Manager = plain Python 3.9 stdlib (`manager/`), running each agent as a
+  headless `claude -p` with `--json-schema`, `--tools`, `--allowedTools`,
+  `--append-system-prompt`, `--settings` deny rules. Chosen because the lab
+  machine has Python 3.9 and no pip/Node/Agent SDK, and the agents must run
+  where the EDA grid and the specs are. Hosted agents cannot reach them.
+- Ownership is enforced by snapshot/revert around every agent run
+  (`ownership.py`), not trusted to prompts.
+- Agents get no direct EDA access: only `manager/vai_sim.py`, which launches
+  through the `eda` rule (`qrun` batch + `qstat` polling, `direct`, or a
+  custom template). `qrun -i` needs a pty and does not work from a headless
+  agent; batch `qrun` with `xrun -l <absolute NFS path>` does.
+- The static page `vai_dashboard.html` is rewritten on every state save; the
+  interactive dashboard is `vmanager.py web`.
+
+## Tested (on a dummy 8-bit counter spec, model haiku)
+
+- `init`, `rules list/show/set/confirm`; a rule change forces re-confirmation;
+  `run` refuses until confirmed.
+- AL stage end to end: author, two independent reviews, merge, confirm, author
+  fixes with per-note answers; escalation after the round limit; `resolve`
+  feeds the decision back to the author and restarts the review rounds;
+  agent change requests routed (bug found and fixed: requests aimed at
+  manager-kept docs are now recorded instead of escalated).
+
+## Not tested yet
+
+- Stages after the AL (VP, build, debug, closure) on a real spec.
+- `vai_sim.py` against real xrun via qrun (the launch/poll/log path mirrors
+  what worked by hand, but has not been run through the helper).
+- `eda.coverage_tcl` (imc merge/report commands) — marked unverified.
+- The web dashboard was written last and has had only a smoke test.
+
+## Next steps
+
+1. Run the full pipeline on the CTRL block (`ipu_ctrl_mas.md`) in a fresh
+   project directory on the lab machine, with gates on.
+2. Verify `vai_sim.py compile/run` and the imc coverage commands on site; set
+   `coverage_tcl_verified=true`.
+3. Consider parallel build stages (agents, refmodel, sequences, coverage, SVA
+   are independent after the skeleton) and an xlsx export of the AL.

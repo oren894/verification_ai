@@ -1,0 +1,247 @@
+{
+  "_comment": "Who does what. 'owns' globs are relative to the project root; {b} is the block prefix. 'inputs' are the documents the manager points the agent at. 'access' write = may edit its own files and compile; read = answers with JSON only.",
+  "al_author": {
+    "prompt": "agents/al_author.md",
+    "access": "write",
+    "inputs": [
+      "specs",
+      "spec_answers"
+    ],
+    "owns": [
+      "docs/al/**"
+    ]
+  },
+  "al_reviewer_1": {
+    "prompt": "agents/al_reviewer.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al"
+    ],
+    "owns": []
+  },
+  "al_reviewer_2": {
+    "prompt": "agents/al_reviewer.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al"
+    ],
+    "owns": []
+  },
+  "vp_author": {
+    "prompt": "agents/vp_author.md",
+    "access": "write",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "conventions",
+      "reference_envs",
+      "ips"
+    ],
+    "owns": [
+      "docs/vp/**"
+    ]
+  },
+  "vp_reviewer": {
+    "prompt": "agents/vp_reviewer.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "vp",
+      "conventions",
+      "reference_envs",
+      "ips"
+    ],
+    "owns": []
+  },
+  "environment_author": {
+    "prompt": "agents/environment_author.md",
+    "access": "write",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "vp",
+      "conventions",
+      "reference_envs",
+      "ips",
+      "env"
+    ],
+    "owns": [
+      "list_full.f",
+      "sv/{b}_verification_pack.sv",
+      "sv/{b}_typedefs.sv",
+      "sv/{b}_environment.sv",
+      "sv/{b}_top_tb.sv",
+      "sv/{b}_report_server.sv",
+      "sv/*_if.sv",
+      "sv/sequencers/**",
+      "scripts/**"
+    ]
+  },
+  "environment_guide": {
+    "prompt": "agents/environment_guide.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "vp",
+      "conventions",
+      "reference_envs",
+      "ips",
+      "env"
+    ],
+    "owns": []
+  },
+  "uvm_agents_author": {
+    "prompt": "agents/uvm_agents_author.md",
+    "access": "write",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "vp",
+      "conventions",
+      "reference_envs",
+      "ips",
+      "env"
+    ],
+    "owns": [
+      "sv/agents/**"
+    ]
+  },
+  "refmodel_author": {
+    "prompt": "agents/refmodel_author.md",
+    "access": "write",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "vp",
+      "conventions",
+      "reference_envs",
+      "env"
+    ],
+    "owns": [
+      "sv/components/reference_model/**",
+      "sv/components/scoreboard/**",
+      "sv/items/output_item/**"
+    ]
+  },
+  "refmodel_reviewer": {
+    "prompt": "agents/refmodel_reviewer.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "vp",
+      "conventions",
+      "env"
+    ],
+    "owns": []
+  },
+  "sequences_author": {
+    "prompt": "agents/sequences_author.md",
+    "access": "write",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "vp",
+      "conventions",
+      "reference_envs",
+      "ips",
+      "env"
+    ],
+    "owns": [
+      "sv/sequences/**",
+      "sv/items/input_item/**",
+      "sv/generation_parameters/**",
+      "sv/tests/**"
+    ]
+  },
+  "sequences_reviewer": {
+    "prompt": "agents/sequences_reviewer.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "vp",
+      "conventions",
+      "env"
+    ],
+    "owns": []
+  },
+  "coverage_author": {
+    "prompt": "agents/coverage_author.md",
+    "access": "write",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "vp",
+      "conventions",
+      "reference_envs",
+      "env"
+    ],
+    "owns": [
+      "sv/components/coverage/**",
+      "sv/items/coverage_item/**"
+    ]
+  },
+  "coverage_reviewer": {
+    "prompt": "agents/coverage_reviewer.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "vp",
+      "env"
+    ],
+    "owns": []
+  },
+  "sva_author": {
+    "prompt": "agents/sva_author.md",
+    "access": "write",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "vp",
+      "conventions",
+      "env"
+    ],
+    "owns": [
+      "sv/sva/**"
+    ]
+  },
+  "sva_reviewer": {
+    "prompt": "agents/sva_reviewer.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "vp",
+      "env"
+    ],
+    "owns": []
+  },
+  "debug_runner": {
+    "prompt": "agents/debug_runner.md",
+    "access": "debug",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "vp",
+      "env"
+    ],
+    "owns": [
+      "reports/**"
+    ]
+  }
+}

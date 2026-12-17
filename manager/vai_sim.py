@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""vai_sim — the only way agents compile and simulate.
+
+    vai_sim.py --project DIR compile
+    vai_sim.py --project DIR run --test NAME [--seed N] [--coverage] [--plusargs "+A=1 +B"]
+    vai_sim.py --project DIR regress --tests T1,T2 [--seeds 5] [--coverage]
+    vai_sim.py --project DIR coverage
+
+How jobs are launched comes from the project's `eda` rule (`vmanager.py rules
+show eda`): `qrun` (batch through the lab wrapper, then wait for the job),
+`direct` (run here), or `custom` (a command template with {cmd}).
+Logs go to runspace/logs/ and are summarised on stdout; exit 0 = pass.
+"""
+
+import argparse
+import datetime
+import glob
+import json
+import os
+import random
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from config import Project  # noqa: E402
+
+ERROR_PATTERNS = [re.compile(p) for p in (r"\*E,", r"\*F,", r"^Error", r"UVM_FATAL @", r"UVM_ERROR @")]
+UVM_COUNT = re.compile(r"^(UVM_ERROR|UVM_FATAL)\s*:\s*(\d+)", re.M)
+
+
+# ---------------------------------------------------------------------------
+# File list: list_full.f with missing role sub-lists skipped
+# ---------------------------------------------------------------------------
+def resolved_filelist(project, runspace):
+    src = project.path("list_full.f")
+    if not os.path.exists(src):
+        raise SystemExit("list_full.f does not exist yet (environment author's file)")
+    out, skipped = [], []
+    with open(src) as f:
+        for line in f:
+            m = re.match(r"\s*-f\s+(\S+)", line)
+            if m and not os.path.exists(os.path.normpath(os.path.join(runspace, m.group(1)))):
+                skipped.append(m.group(1))
+                out.append("# (vai_sim: missing, skipped) " + line)
+                continue
+            out.append(line)
+    rtl = project.cfg.get("rtl_filelist")
+    if rtl:
+        out.insert(0, f"-f {rtl if os.path.isabs(rtl) else project.path(rtl)}\n")
+    dest = os.path.join(runspace, "logs", "vai_list.f")
+    with open(dest, "w") as f:
+        f.writelines(out)
+    return dest, skipped
+
+
+# ---------------------------------------------------------------------------
+# Launching
+# ---------------------------------------------------------------------------
+class Job:
+    def __init__(self, name, args, log):
+        self.name, self.args, self.log = name, args, log
+        self.job_id, self.proc, self.done, self.launch_out = None, None, False, ""
+
+
+def launch(project, runspace, job):
+    eda = project.rule("eda")
+    tool = [eda.get("simulator", "xrun")] + job.args
+    launcher = eda.get("launcher", "qrun")
+    if launcher == "qrun":
+        cmd = [eda["qrun_path"], "-m", str(eda.get("mem", "5G")), "-n", str(eda.get("cpus", 1))]
+        if eda.get("queue"):
+            cmd += ["-q", eda["queue"]]
+        cmd += tool
+        p = subprocess.run(cmd, cwd=runspace, capture_output=True, text=True)
+        job.launch_out = p.stdout + p.stderr
+        m = re.search(r"Your job (\d+)", job.launch_out)
+        if not m:
+            job.done = True
+            return
+        job.job_id = m.group(1)
+    elif launcher == "direct":
+        job.proc = subprocess.Popen(tool, cwd=runspace, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+    else:
+        line = eda["custom_template"].replace("{cmd}", shlex.join(tool))
+        job.proc = subprocess.Popen(line, shell=True, cwd=runspace,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def finished(job):
+    if job.done:
+        return True
+    if job.proc is not None:
+        job.done = job.proc.poll() is not None
+    elif job.job_id is not None:
+        p = subprocess.run(["qstat", "-j", job.job_id], capture_output=True, text=True)
+        job.done = p.returncode != 0 or "do not exist" in (p.stdout + p.stderr)
+    return job.done
+
+
+def wait_all(project, jobs, timeout):
+    start = time.time()
+    while not all(finished(j) for j in jobs):
+        if time.time() - start > timeout:
+            for j in jobs:
+                if not j.done and j.job_id:
+                    subprocess.run(["qdel", j.job_id], capture_output=True)
+            break
+        time.sleep(10)
+    # The grid writes logs over NFS; give them time to appear.
+    for j in jobs:
+        for _ in range(30):
+            if os.path.exists(j.log) and os.path.getsize(j.log) > 0:
+                break
+            time.sleep(2)
+
+
+def run_jobs(project, runspace, jobs):
+    eda = project.rule("eda")
+    max_par = int(eda.get("max_parallel", 10))
+    pending, running = list(jobs), []
+    while pending or running:
+        while pending and len(running) < max_par:
+            j = pending.pop(0)
+            launch(project, runspace, j)
+            running.append(j)
+        wait_all(project, running[:1], eda.get("job_timeout_s", 7200))
+        running = [j for j in running if not finished(j)]
+    wait_all(project, jobs, 60)
+
+
+# ---------------------------------------------------------------------------
+# Log summary
+# ---------------------------------------------------------------------------
+def summarise(project, job, need_pass_pattern):
+    eda = project.rule("eda")
+    res = {"name": job.name, "log": job.log, "result": "fail", "errors": [], "tail": ""}
+    if not os.path.exists(job.log):
+        res["errors"] = [f"no log produced. launcher said: {job.launch_out.strip()[-500:]}"]
+        return res
+    with open(job.log, errors="replace") as f:
+        text = f.read()
+    lines = text.splitlines()
+    res["errors"] = [l for l in lines if any(p.search(l) for p in ERROR_PATTERNS)][:30]
+    counts = {k: int(v) for k, v in UVM_COUNT.findall(text)}
+    res["uvm_counts"] = counts
+    ok = not res["errors"] and not any(counts.values())
+    if need_pass_pattern:
+        ok = ok and eda.get("pass_pattern", "S U C C E S S") in text
+    res["result"] = "pass" if ok else "fail"
+    res["tail"] = "\n".join(lines[-40:])
+    return res
+
+
+def report(results):
+    for r in results:
+        print(f"=== {r['name']}: {r['result'].upper()}   log: {r['log']}")
+        if r.get("uvm_counts"):
+            print(f"    UVM counts: {r['uvm_counts']}")
+        for e in r["errors"]:
+            print(f"    {e}")
+        if r["result"] != "pass":
+            print("    --- log tail ---\n" + "\n".join("    " + l for l in r["tail"].splitlines()))
+    passed = sum(r["result"] == "pass" for r in results)
+    print(f"\n{passed}/{len(results)} passed")
+    return 0 if passed == len(results) else 1
+
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+def sim_args(project, listf, extra):
+    eda = project.rule("eda")
+    return shlex.split(eda.get("sim_flags", "")) + ["-f", listf] + extra
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--project", default=".")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("compile")
+    p = sub.add_parser("run")
+    p.add_argument("--test", required=True)
+    p.add_argument("--seed", type=int)
+    p.add_argument("--coverage", action="store_true")
+    p.add_argument("--plusargs", default="")
+    p = sub.add_parser("regress")
+    p.add_argument("--tests", required=True)
+    p.add_argument("--seeds", type=int, default=3)
+    p.add_argument("--coverage", action="store_true")
+    sub.add_parser("coverage")
+    args = ap.parse_args(argv)
+
+    project = Project(args.project)
+    eda = project.rule("eda")
+    runspace = project.path("runspace")
+    os.makedirs(os.path.join(runspace, "logs"), exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    if args.cmd == "coverage":
+        return coverage(project, runspace, stamp)
+
+    listf, skipped = resolved_filelist(project, runspace)
+    if skipped:
+        print("note: sub-lists not written yet, skipped: " + ", ".join(skipped))
+
+    jobs = []
+    if args.cmd == "compile":
+        log = os.path.join(runspace, "logs", f"compile_{stamp}.log")
+        extra = ["-elaborate", "-xmlibdirname", "./xcelium_vai_compile", "-l", log]
+        jobs.append(Job("compile", sim_args(project, listf, extra), log))
+        run_jobs(project, runspace, jobs)
+        return report([summarise(project, j, False) for j in jobs])
+
+    tests = [args.test] if args.cmd == "run" else args.tests.split(",")
+    seeds_per = 1 if args.cmd == "run" else args.seeds
+    for t in tests:
+        for i in range(seeds_per):
+            seed = args.seed if args.cmd == "run" and args.seed is not None else random.randint(1, 2**31 - 1)
+            name = f"{t}_{seed}"
+            log = os.path.join(runspace, "logs", f"run_{name}.log")
+            extra = [f"+UVM_TESTNAME={t}", "-svseed", str(seed),
+                     "-xmlibdirname", f"./xcelium_vai_{name}", "-l", log]
+            if getattr(args, "coverage", False):
+                extra += shlex.split(eda.get("coverage_flags", "")) + ["-covtest", name]
+            if getattr(args, "plusargs", ""):
+                extra += shlex.split(args.plusargs)
+            jobs.append(Job(name, sim_args(project, listf, extra), log))
+    run_jobs(project, runspace, jobs)
+    results = [summarise(project, j, True) for j in jobs]
+    with open(os.path.join(runspace, "logs", f"results_{stamp}.json"), "w") as f:
+        json.dump([{k: v for k, v in r.items() if k != "tail"} for r in results], f, indent=2)
+    return report(results)
+
+
+def coverage(project, runspace, stamp):
+    eda = project.rule("eda")
+    if not eda.get("coverage_tcl_verified"):
+        print("note: the eda rule's coverage_tcl has not been verified on this site's tools yet; "
+              "if the report fails, raise a rule_change_request for rule 'eda' with the error.")
+    runs = sorted(glob.glob(os.path.join(runspace, "cov_work", "scope", "*")))
+    runs = [r for r in runs if os.path.isdir(r) and not os.path.basename(r).startswith("vai_merged")]
+    if not runs:
+        print("no coverage runs in runspace/cov_work/scope (run with --coverage first)")
+        return 1
+    merged = f"vai_merged_{stamp}"
+    rep = os.path.join(runspace, "logs", f"coverage_{stamp}.txt")
+    tcl = os.path.join(runspace, "logs", f"coverage_{stamp}.tcl")
+    with open(tcl, "w") as f:
+        for line in eda.get("coverage_tcl", []):
+            f.write(line.replace("{runs}", " ".join(runs)).replace("{merged}", merged)
+                    .replace("{report}", rep) + "\n")
+        f.write("exit\n")
+    log = os.path.join(runspace, "logs", f"imc_{stamp}.log")
+    saved = eda.get("simulator")
+    eda["simulator"] = eda.get("imc", "imc")
+    job = Job("coverage", ["-exec", tcl, "-batch", "-logfile", log], log)
+    run_jobs(project, runspace, [job])
+    eda["simulator"] = saved
+    if os.path.exists(rep):
+        with open(rep, errors="replace") as f:
+            print(f.read())
+        print(f"\nreport: {rep}")
+        return 0
+    print(f"coverage report not produced; imc log: {log}")
+    if os.path.exists(log):
+        with open(log, errors="replace") as f:
+            print("\n".join(f.read().splitlines()[-40:]))
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
