@@ -36,6 +36,19 @@ STAGES = [
 ]
 STAGE_IDS = [s[0] for s in STAGES]
 
+# Whose output each stage's author works from (drawn as hand-offs in the agents view).
+STAGE_INPUTS = {
+    "vp": ["al_author"],
+    "env_skeleton": ["vp_author"],
+    "uvm_agents": ["vp_author", "environment_author"],
+    "refmodel": ["vp_author", "environment_author"],
+    "sequences": ["vp_author", "environment_author"],
+    "coverage": ["al_author", "vp_author", "refmodel_author"],
+    "sva": ["al_author", "vp_author"],
+    "env_integrate": ["uvm_agents_author", "refmodel_author", "sequences_author",
+                      "coverage_author", "sva_author"],
+}
+
 AUTHOR_TASKS = {
     "write_al": "Write the Attribute List from the specification (see your role).",
     "write_vp": "Write the Verification Plan from the specification and the signed-off AL.",
@@ -52,14 +65,21 @@ AUTHOR_TASKS = {
 def absorb(project, state, role_name, answer):
     for q in answer.get("spec_questions", []):
         item = state.add_question(role_name, q)
+        state.add_event(role_name, "human", "question",
+                        f"{item['id']}{' (BLOCKING)' if q['blocking'] else ''}: {q['question']}",
+                        ref=item["id"])
         _append(project.path("docs", "spec_questions.md"),
                 f"## {item['id']} ({'BLOCKING' if q['blocking'] else 'open'}) — from {role_name}\n\n"
                 f"- Question: {q['question']}\n- Spec ref: {q['spec_ref']}\n"
                 f"- Working assumption: {q['assumption']}\n")
     for cr in answer.get("change_requests", []):
-        state.add_change_request(role_name, cr)
+        item = state.add_change_request(role_name, cr)
+        state.add_event(role_name, cr["owner_role"], "change_request",
+                        f"{item['id']} {cr['file']}: {cr['request']}", ref=item["id"])
     for rc in answer.get("rule_change_requests", []):
-        state.add_rule_change(role_name, rc)
+        item = state.add_rule_change(role_name, rc)
+        state.add_event(role_name, "human", "rule_change",
+                        f"{item['id']} rule {rc['rule_id']}: {rc['proposed_change']}", ref=item["id"])
     state.save()
 
 
@@ -80,6 +100,8 @@ def check_pause(state):
 
 def escalate(project, state, stage_id, what, details):
     item = state.add_escalation(stage_id, what, details)
+    state.add_event("manager", "human", "escalation", f"{item['id']}: {what}",
+                    stage=stage_id.split(":")[0], ref=item["id"])
     path = project.vai_dir("escalations", f"{item['id']}.md")
     with open(path, "w") as f:
         f.write(f"# {item['id']} — {what}\n\nStage: {stage_id}\n\n```json\n"
@@ -144,6 +166,8 @@ def drain_change_requests(project, state, stage_id):
                 c["status"] = "done" if r and r["action"] == "fixed" else \
                               "rejected" if r else "open"
                 c["detail"] = r["detail"] if r else "no answer"
+                state.add_event(owner, c["from_role"], "cr_answer",
+                                f"{c['id']} {c['status']}: {c['detail']}", stage=stage_id, ref=c["id"])
             state.save()
     if any(c["status"] == "open" for c in state.d["change_requests"]):
         escalate(project, state, stage_id, "change requests keep bouncing between owners",
@@ -161,14 +185,19 @@ def _renumber(notes, prefix):
 
 def discuss(project, state, stage_id, rnd, r1, r2, notes1, notes2):
     both = {"round": rnd, r1: notes1, r2: notes2}
+    state.add_event(r2, r1, "notes", f"round {rnd}: my {len(notes2)} notes, to merge", stage=stage_id)
     merged = call(project, state, r1,
                   "Mode `merge`: produce one agreed list from both reviewers' notes.",
                   "merge", both, label=f"{stage_id}:merge")
+    state.add_event(r1, r2, "merge", f"merged list: {len(merged['merged_notes'])} notes, "
+                    f"{len(merged['dropped'])} dropped", stage=stage_id)
     conf = call(project, state, r2,
                 "Mode `confirm`: do you agree with this merged list and what was dropped?",
                 "confirm", {"merged": merged["merged_notes"], "dropped": merged["dropped"],
                             "your_notes": notes2, "other_notes": notes1},
                 label=f"{stage_id}:confirm")
+    state.add_event(r2, r1, "confirm", "agree" if conf["agree"] else
+                    f"objects to {len(conf['objections'])} note(s)", stage=stage_id)
     if conf["agree"]:
         return merged["merged_notes"]
     merged = call(project, state, r1,
@@ -180,6 +209,9 @@ def discuss(project, state, stage_id, rnd, r1, r2, notes1, notes2):
                 "confirm", {"merged": merged["merged_notes"], "dropped": merged["dropped"],
                             "your_notes": notes2, "other_notes": notes1},
                 label=f"{stage_id}:confirm2")
+    state.add_event(r2, r1, "confirm", "agree" if conf["agree"] else
+                    f"still objects to {len(conf['objections'])} note(s): disputed notes go to the author",
+                    stage=stage_id)
     final = list(merged["merged_notes"])
     if not conf["agree"]:
         originals = {n["id"]: n for n in notes1 + notes2}
@@ -201,7 +233,12 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
 
     if not st.get("authored"):
         st["status"] = "in_progress"
+        for src in STAGE_INPUTS.get(stage_id, []):
+            state.add_event(src, author, "input", f"{stage_id}: works from {src}'s output",
+                            stage=stage_id)
         call(project, state, author, AUTHOR_TASKS[author_task], "author", label=stage_id)
+        for r in reviewers:
+            state.add_event(author, r, "handoff", f"{stage_id} ready for review", stage=stage_id)
         st["authored"] = True
         st.setdefault("round", 0)
         st.setdefault("history", [])
@@ -211,6 +248,8 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
 
     human = st.pop("human_notes", None)
     if human:
+        state.add_event("human", author, "notes", "; ".join(n["issue"] for n in human)[:300],
+                        stage=stage_id)
         answer = call(project, state, author,
                       "A human reviewed your work. Address these notes; answer each by id.",
                       "author", {"notes": human}, label=f"{stage_id}:human_notes")
@@ -241,6 +280,10 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
                           "review", payload, label=f"{stage_id}:review{rnd}")
             notes = _renumber(answer.get("notes", []), f"{stage_id}-r{rnd}-{i}")
             per_reviewer.append((r, answer, notes))
+            if not (two_way and len(reviewers) == 2) or answer["verdict"] == "approve":
+                state.add_event(r, author, "approve" if answer["verdict"] == "approve" else "notes",
+                                f"round {rnd}: {answer['verdict']}, {len(notes)} note(s)",
+                                stage=stage_id, count=max(1, len(notes)))
 
         if all(a["verdict"] == "approve" for _, a, _ in per_reviewer):
             leftovers = [n for _, _, ns in per_reviewer for n in ns]
@@ -263,9 +306,19 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
                      f"review still requests changes after {max_rounds} fix rounds",
                      {"open_notes": notes, "history": st["history"][-1:]})
 
+        if two_way and len(per_reviewer) == 2:
+            state.add_event(per_reviewer[0][0], author, "notes",
+                            f"round {rnd}: agreed list of {len(notes)} note(s) from both reviewers",
+                            stage=stage_id, count=max(1, len(notes)))
         answer = call(project, state, author,
                       "Reviewers sent notes. Address each one in your files and answer each by id.",
                       "author", {"round": rnd, "notes": notes}, label=f"{stage_id}:fix{rnd}")
+        acts = [r["action"] for r in answer.get("note_responses", [])]
+        for r in reviewers:
+            state.add_event(author, r, "answers",
+                            f"round {rnd}: fixed {acts.count('fixed')}, rejected "
+                            f"{acts.count('rejected')}, to questions {acts.count('deferred_to_question')}",
+                            stage=stage_id)
         st["history"].append({"round": rnd, "notes": notes,
                               "responses": answer.get("note_responses", [])})
         st["round"] = rnd
@@ -283,6 +336,8 @@ def debug_stage(project, state, stage_id="debug"):
     while st.get("iteration", 0) < limit:
         check_pause(state)
         it = st.get("iteration", 0) + 1
+        state.add_event("environment_author", "debug_runner", "input",
+                        f"{stage_id} {it}: environment to run", stage=stage_id)
         answer = call(project, state, "debug_runner",
                       f"Task `debug`, iteration {it}. Smoke test: "
                       f"{project.cfg.get('smoke_test') or 'as named in the VP'}.",
@@ -329,6 +384,9 @@ def closure_stage(project, state):
             mine = [h for h in holes if h["owner_role"] == owner]
             if not mine:
                 continue
+            state.add_event("debug_runner", owner, "holes",
+                            f"{len(mine)} coverage hole(s): " + ", ".join(h["al_id"] for h in mine),
+                            stage="closure", count=len(mine))
             task = ("Task `close_holes`: hit these coverage holes." if owner == "sequences_author"
                     else "These coverpoints look wrong (unreachable bins, wrong sampling). Fix them.")
             call(project, state, owner, task, "author", {"holes": mine}, label=f"closure:{it}:{owner}")
@@ -448,6 +506,7 @@ def publish_site(project, state, reason, force=False):
                "totals": facts["totals"],
                "stages": facts["stages"]}
     print(f"== site ({reason})", flush=True)
+    state.add_event("manager", "site_author", "input", f"facts for the site ({reason})", stage="site")
     retries = rule.get("max_fix_attempts", 1)
     for attempt in range(retries + 1):
         try:
@@ -460,6 +519,9 @@ def publish_site(project, state, reason, force=False):
             return
         for q in answer.get("spec_questions", []):
             state.add_question("site_author", dict(q, blocking=False))
+        for fp in answer.get("fact_problems", []):
+            state.add_event("site_author", "manager", "fact_problem",
+                            f"{fp['al_id']}: {fp['problem']}", stage="site")
         facts = sitefacts.prepare(project, state)
         sitefacts.write_facts_js(project, facts)
         problems = sitefacts.check_site(project, facts)
@@ -498,6 +560,8 @@ def run(project, state, only=None, until=None):
         if gates.get("enabled") and stage_id in gates.get("stages", []) \
                 and state.d["gates"].get(stage_id) != "approved":
             state.d["gates"][stage_id] = "pending"
+            state.add_event("manager", "human", "gate", f"{stage_id} waits for your sign-off",
+                            stage=stage_id)
             state.save()
             check_pause(state)
         if until and stage_id == until:

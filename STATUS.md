@@ -86,6 +86,16 @@ coverage. Requirements the owner set:
   `--settings` env (BASH_DEFAULT/MAX_TIMEOUT_MS) so a grid job does not cut
   the vai_sim call; check this on site.
 
+## Added: agents view
+
+- The manager records every message between agents (`state.events`), the
+  running agent (`state.active`) and each role's last run; `agents_view.py`
+  draws them as an SVG diagram + feed in `site/agents.html` (manager-written,
+  agents may not edit it), the dashboard's /agents and vai_dashboard.html.
+- Tested with the stub: AL review with two reviewers (handoff, notes, merge,
+  confirm, answers, approve), questions and answers, gate, supervisor stop,
+  escalation; screenshot checked. Some long arrows (to "You") cross boxes.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

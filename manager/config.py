@@ -94,7 +94,7 @@ DEFAULT_RULES = {
                        "about": "The project site (site/index.html) written by the site_author agent: "
                                 "spec, AL, VP, coverage and status per AL ID. `after`: \"all\" or a "
                                 "list of stage ids after which it is rebuilt.",
-                       "after": "all", "max_fix_attempts": 1},
+                       "after": "all", "max_fix_attempts": 1, "agents_refresh_s": 5},
     "supervisor":     {"enabled": True, "kind": "enforced",
                        "about": "After every agent run: check its claims against the sim journal and "
                                 "its diff for ways to fake green (red_flags); the supervisor agent "

@@ -65,6 +65,10 @@ navigation, and the time `VAI_FACTS.generated`):
    plainly ("not run yet"), never show 0% as if measured.
 6. **`questions.html`** — spec questions with their answers and working
    assumptions, and human decisions.
+7. **`agents.html`** is written live by the manager (the team diagram, who is
+   running, the messages between agents). Do not write or change it: put it
+   in every page's navigation as "Agents", and on the overview show the
+   agent statuses from `VAI_FACTS.agents` with a link to it.
 
 Stages that have not run: show the page with what exists ("VP not written
 yet") instead of leaving it out.

@@ -247,6 +247,8 @@ def collect(project, state):
         "totals": totals,
         "attributes": attributes,
         "tags_without_al_id": {aid: tags[aid] for aid in unknown_tags},
+        "agents": _agents(project, state),
+        "messages": state.d.get("events", [])[-200:],
         "questions": [{k: q.get(k) for k in ("id", "question", "spec_ref", "assumption",
                                              "blocking", "answer", "from_role")}
                       for q in state.d["questions"]],
@@ -262,6 +264,12 @@ def collect(project, state):
                         "waived": "waived by a human decision"},
         },
     }
+
+
+def _agents(project, state):
+    import agents_view
+    return {"active": state.d.get("active"), "status": agents_view.summary_json(project, state),
+            "page": "agents.html"}
 
 
 def _exists(p):

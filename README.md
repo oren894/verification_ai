@@ -85,6 +85,23 @@ remote resources) and sends it back once with what is missing. Rule `site`
 (`after`, `max_fix_attempts`); `vmanager.py site` rebuilds it now,
 `site --facts-only` refreshes only the data.
 
+## Agents view — who works now, who talks to whom
+
+`site/agents.html` (in the project site, reloads itself every 5 s) and the
+dashboard's Agents page draw the team as a diagram: one box per agent, plus
+you, the manager and the supervisor, coloured by status (running, waiting,
+blocked, failed, done, idle; "needs you" on your box). Arrows are the
+messages between them: review notes, the two AL reviewers' merge and confirm,
+the author's answers, hand-offs between stages, change requests and their
+answers, spec questions and your answers, escalations and decisions,
+supervisor findings, coverage holes. An arrow's thickness is the number of
+messages and the latest ones move; hover for the last message, click an agent
+to see only its traffic. Below it, the message feed.
+
+The manager draws it from its own state (`state.json`: `active`,
+`last_runs`, `events`), never an agent, so it is live and exact
+(`manager/agents_view.py`).
+
 ## Run conditions — set once, enforced every run
 
 When you start a project (`init`), the manager asks the run conditions: how
@@ -210,6 +227,7 @@ manager/    vmanager.py (CLI), pipeline.py (flow), runner.py (one agent run),
             ownership.py, state.py, config.py (project + rules), schemas.py,
             sitefacts.py (status per AL ID for the site), supervisor.py,
             imc_report.py (Checked per AL ID from the imc report),
+            agents_view.py (live diagram of the agents and their messages),
             vai_sim.py (compile/simulate helper), web.py (progress page and
             dashboard), roles.json (who owns what)
 agents/     one prompt per role

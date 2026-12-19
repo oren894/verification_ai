@@ -310,12 +310,21 @@ def cmd_status(project, state, _args):
         print("  - rules not confirmed (vmanager.py rules list / rules confirm)")
 
 
+def _stage_author(stage_id):
+    for sid, author, *_rest in pipeline.STAGES:
+        if sid == stage_id:
+            return author or ("debug_runner" if sid in ("debug", "closure") else None)
+    return None
+
+
 def _decision_log(project, text):
     pipeline._append(project.path("docs", "decisions.md"), text)
 
 
 def cmd_approve(project, state, args):
     state.d["gates"][args.gate] = "approved"
+    state.add_event("human", _stage_author(args.gate), "approve", f"{args.gate} signed off",
+                    stage=args.gate)
     state.save()
     _decision_log(project, f"- Gate `{args.gate}` approved.")
     print(f"gate {args.gate} approved")
@@ -329,6 +338,8 @@ def cmd_reject(project, state, args):
                           "issue": args.comments, "spec_ref": "human review",
                           "suggestion": ""}]
     state.d["gates"][args.gate] = None
+    state.add_event("human", _stage_author(args.gate), "notes", f"{args.gate} rejected: {args.comments}",
+                    stage=args.gate)
     state.save()
     _decision_log(project, f"- Gate `{args.gate}` rejected: {args.comments}")
     print(f"gate {args.gate} rejected; the author gets your comments on the next `run`")
@@ -337,6 +348,7 @@ def cmd_reject(project, state, args):
 def cmd_answer(project, state, args):
     q = state.find("questions", args.id)
     q["answer"] = args.text
+    state.add_event("human", q["from_role"], "answer", f"{q['id']}: {args.text}", ref=q["id"])
     state.save()
     pipeline._append(project.path("docs", "spec_answers.md"),
                      f"## {q['id']}\n\n- Question: {q['question']}\n- Spec ref: {q['spec_ref']}\n"
@@ -347,6 +359,8 @@ def cmd_answer(project, state, args):
 def cmd_resolve(project, state, args):
     e = state.find("escalations", args.id)
     e["status"], e["decision"] = "resolved", args.text
+    state.add_event("human", _stage_author(e["stage"].split(":")[0]) or "manager", "decision",
+                    f"{e['id']}: {args.text}", stage=e["stage"].split(":")[0], ref=e["id"])
     stage_id = e["stage"].split(":")[0]
     st = state.d["stages"].get(stage_id)
     authored = {s[0] for s in pipeline.STAGES if s[1]}
@@ -369,6 +383,8 @@ def cmd_rule_change(project, state, args):
     if args.verdict not in ("applied", "rejected"):
         raise SystemExit("verdict must be applied or rejected")
     rc["status"], rc["decision"] = args.verdict, args.note or ""
+    state.add_event("human", rc["from_role"], "rule_change", f"{rc['id']} {args.verdict}: {args.note or ''}",
+                    ref=rc["id"])
     state.save()
     _decision_log(project, f"- Rule change {rc['id']} on `{rc['rule_id']}` {args.verdict}: "
                            f"{rc['proposed_change']} {args.note or ''}")

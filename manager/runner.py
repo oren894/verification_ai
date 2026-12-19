@@ -117,6 +117,8 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
     # The manager's own records (state, logs, sim journal, site facts) are never agents' to write.
     for d in (project.path(".vai"), project.path("site", "data")):
         deny += [f"Edit(/{d}/**)", f"Write(/{d}/**)"]
+    agents_page = project.path("site", "agents.html")
+    deny += [f"Edit(/{agents_page})", f"Write(/{agents_page})"]
     # vai_sim waits for grid jobs: let its Bash call last as long as a job may.
     job_ms = str(int(project.rule("eda").get("job_timeout_s", 7200)) * 1000 + 600000)
     settings = {"permissions": {"deny": deny},
@@ -143,6 +145,9 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
         for d in extra_dirs:
             cmd += ["--add-dir", d]
 
+        state.d["active"] = {"role": role_name, "label": label or kind, "kind": kind,
+                             "since": time.strftime("%Y-%m-%d %H:%M:%S"), "attempt": attempt}
+        state.save()
         before = ownership.snapshot(project.root)
         t0 = time.time()
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -152,8 +157,12 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
                                   text=True, timeout=rt.get("run_timeout_s", 10800))
         except subprocess.TimeoutExpired:
             ownership.enforce(project.root, before, owns)
+            state.d["active"] = None
+            state.save()
             raise AgentError(f"{role_name} timed out")
         allowed_changes, violations = ownership.enforce(project.root, before, owns)
+        state.d["active"] = None
+        last = state.d.setdefault("last_runs", {})
 
         log = {"role": role_name, "label": label, "kind": kind, "attempt": attempt,
                "prompt": prompt, "returncode": proc.returncode,
@@ -173,7 +182,19 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
         state.d["cost_usd"] += float(out.get("total_cost_usd") or 0.0)
         state.save()
 
-        if out.get("is_error") or out.get("structured_output") is None:
+        ok = not (out.get("is_error") or out.get("structured_output") is None)
+        last[role_name] = {"label": label or kind, "ok": ok,
+                           "t": time.strftime("%Y-%m-%d %H:%M:%S"),
+                           "summary": ((out.get("structured_output") or {}).get("summary")
+                                       or str(out.get("subtype") or ""))[:300],
+                           "cost": float(out.get("total_cost_usd") or 0.0),
+                           "violations": len(violations)}
+        if violations:
+            state.add_event("manager", role_name, "ownership",
+                            f"reverted {len(violations)} change(s) outside its files",
+                            stage=(label or kind).split(":")[0])
+        state.save()
+        if not ok:
             raise AgentError(f"{role_name} failed: {out.get('subtype')} "
                              f"{str(out.get('result'))[:500]}")
         answer = out["structured_output"]

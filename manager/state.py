@@ -20,7 +20,7 @@ class State:
         for key, default in (("stages", {}), ("gates", {}), ("questions", []),
                              ("change_requests", []), ("rule_changes", []),
                              ("escalations", []), ("cost_usd", 0.0), ("runs", 0),
-                             ("rules_confirmed", None)):
+                             ("rules_confirmed", None), ("events", []), ("active", None)):
             self.d.setdefault(key, default)
 
     def save(self):
@@ -34,11 +34,27 @@ class State:
         except Exception as e:  # the page must never stop a run
             print(f"     (dashboard not updated: {e})")
         try:  # keep the site's status current between site-author runs
-            if self.project.rule_on("site") and os.path.isdir(self.project.path("site")):
-                import sitefacts
-                sitefacts.write_facts_js(self.project, state=self)
+            if self.project.rule_on("site"):
+                import agents_view
+                agents_view.write_site_page(self.project, self)
+                if os.path.exists(self.project.path("site", "index.html")):
+                    import sitefacts
+                    sitefacts.write_facts_js(self.project, state=self)
         except Exception as e:
-            print(f"     (site facts not updated: {e})")
+            print(f"     (site not updated: {e})")
+
+    # ---- communication between agents (for the agents view) -----------------
+    MAX_EVENTS = 1000
+
+    def add_event(self, frm, to, kind, text, stage=None, ref=None, count=1, save=False):
+        """One message: frm -> to (role names, 'human' or 'manager')."""
+        import time
+        self.d["events"].append({"t": time.strftime("%Y-%m-%d %H:%M:%S"), "from": frm, "to": to,
+                                 "kind": kind, "text": str(text)[:300], "stage": stage,
+                                 "ref": ref, "count": count})
+        del self.d["events"][:-self.MAX_EVENTS]
+        if save:
+            self.save()
 
     def stage(self, stage_id):
         return self.d["stages"].setdefault(stage_id, {"status": "pending"})

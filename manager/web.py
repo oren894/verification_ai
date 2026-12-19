@@ -109,7 +109,7 @@ def markdown(md, anchors=False):
 # ---------------------------------------------------------------------------
 LIVE_NAV = (("/", "Progress"), ("/doc?name=al", "AL"), ("/doc?name=vp", "VP"),
             ("/reviews", "Reviews"), ("/doc?name=spec_questions", "Questions"),
-            ("/doc?name=decisions", "Decisions"), ("/supervision", "Supervisor"),
+            ("/doc?name=decisions", "Decisions"), ("/agents", "Agents"), ("/supervision", "Supervisor"),
             ("/rules", "Rules"), ("/runs", "Agent runs"), ("/site/index.html", "Project site"))
 
 
@@ -248,6 +248,11 @@ def reviews_page(state):
     return page("Reviews", body or "<p class='muted'>No review rounds yet.</p>")
 
 
+def _agents_section(project, state):
+    import agents_view
+    return agents_view.fragment(project, state, limit=60)
+
+
 def supervision_page(state):
     recs = state.d.get("supervision", [])
     if not recs:
@@ -319,6 +324,7 @@ def write_static(project, state):
         ("reviews", "Reviews", _main(reviews_page(state))),
         ("questions", "Questions", _main(doc_page(project, "spec_questions"))),
         ("decisions", "Decisions", _main(doc_page(project, "decisions"))),
+        ("agents", "Agents", _agents_section(project, state)),
         ("supervision", "Supervisor", _main(supervision_page(state))),
         ("runs", "Agent runs", _main(runs_page(project))),
     ]
@@ -392,6 +398,9 @@ def make_handler(project_root, commands):
                 self._send(rules_page(project, state))
             elif url.path == "/runs":
                 self._send(runs_page(project))
+            elif url.path == "/agents":
+                import agents_view
+                self._send(page("Agents", agents_view.fragment(project, state, reload_s=5)))
             elif url.path == "/supervision":
                 self._send(supervision_page(state))
             elif url.path.startswith("/site/"):

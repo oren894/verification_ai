@@ -283,6 +283,8 @@ def supervise(project, state, run, run_agent):
               "summary": f"{run['role']} [{run['label']}]: "
                          + "; ".join(f"{f['severity']} {f['what']}" for f in (stop or live or final))}
     state.d["supervision"].append(record)
+    state.add_event("supervisor", "human" if stop else run["role"], "finding",
+                    record["summary"], stage=run["label"].split(":")[0], ref=record["id"])
     state.save()
     if stop:
         raise SupervisorStop(record)
