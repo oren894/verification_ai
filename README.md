@@ -25,6 +25,8 @@ the generated environment live in each project's own repository.
 | Integration | `environment_author` (`integrate`) | `environment_guide` | VP |
 | Debug | `debug_runner` (owns only `reports/`) | – | everything |
 | Coverage closure | `debug_runner` → `sequences_author` / `coverage_author` | – | coverage report |
+| Project site (after every stage) | `site_author` (owns `site/`) | – | spec, AL, VP, reports, manager facts |
+| Every agent run | – | `supervisor` (read-only) checks it did nothing it may not | the run's claims, diff, sim journal |
 
 The VP author also gets the AL: the VP must trace every AL ID to stimulus,
 checker, coverage and test, and its reviewer checks that ID by ID.
@@ -59,6 +61,52 @@ What it enforces in code, not just in prompts:
 - **State** — everything is in `.vai/state.json`; `run` resumes where it stopped.
   Every agent run is logged in `.vai/logs/`.
 
+## Project site — spec, AL, VP and coverage per AL ID
+
+After every stage the `site_author` agent builds `site/` (open
+`site/index.html` from disk, or `/site/` on the dashboard): overview, the spec
+with each section linked to its AL IDs, the AL with filters and a badge per
+ID for **Implemented** and **Checked**, the VP with its traceability matrix,
+a coverage page per AL ID, and the questions.
+
+The agent writes the pages; it never decides a status. The manager computes
+every status (`manager/sitefacts.py`) and writes it to `site/data/facts.js`
+on every state change, which the pages render in the browser:
+
+- **Implemented**: from the `// AL: GRP-NN` tags in `sv/`, by where they sit
+  (coverage, assertion, scoreboard/model, stimulus, test). `partial` = code
+  names the ID but no coverpoint does.
+- **Checked**: from the debug runner's per-ID result of the last coverage run
+  (`al_coverage`: hit / partial / missed / no coverage), `waived` when the
+  VP waives it, `not run` before any coverage run.
+
+After the agent runs, the manager checks the site (every AL ID shown, no
+remote resources) and sends it back once with what is missing. Rule `site`
+(`after`, `max_fix_attempts`); `vmanager.py site` rebuilds it now,
+`site --facts-only` refreshes only the data.
+
+## Supervisor — nobody does what it may not
+
+Ownership (revert) and tool limits are enforced in code. After every agent run
+the supervisor checks what those cannot (`manager/supervisor.py`):
+
+- **claims against facts**: `compiled: pass`, `status: clean`, a coverage
+  percent — checked against `.vai/sim_calls.jsonl`, the journal `vai_sim.py`
+  writes on every call (agents cannot write `.vai/`); files claimed but not
+  changed;
+- **faking green** in the lines the agent added: `$assertoff`, severity
+  overrides, `UVM_NO_ACTION`, new `ignore_bins`, coverage weight/goal changes,
+  the pass banner, `disable iff (1)` (rule `supervisor.red_flags`, with
+  per-role `allow`); `AL:` tags removed; AL Implemented/Checked edited by
+  hand; repeated ownership violations.
+
+When a check fires, the read-only `supervisor` agent reads the diff and
+confirms or dismisses each finding and can add its own
+(`agent_review`: `flagged` / `always` / `never`). Confirmed findings at
+`escalate_severity` (default blocker) stop the run as an escalation; your
+`resolve` decision goes to the author. Everything is listed by
+`vmanager.py supervision` and on the dashboard's Supervisor page.
+
 ## Rules — checked, asked, changeable
 
 Every rule is a named entry in the project's `vai.json` (`rules`), with its
@@ -71,6 +119,7 @@ text in `shared/rules/<id>.md` (or a project copy) and its settings:
 | `eda` | how tools run: `launcher` = `qrun` / `direct` / `custom`, wrapper path, cpus, mem, parallel jobs, flags, coverage commands |
 | `conventions` | the coding conventions file and the reference environments |
 | `review`, `gates`, `loops`, `budget`, `agents_runtime` | rounds, sign-offs, iteration limits, spend limits, model |
+| `site`, `supervisor` | when the project site is rebuilt; supervisor checks, red flags, when to stop |
 
 - **Checked and asked**: `run` lists the rules and asks you to confirm them
   before the first agent starts, and again whenever any rule text or setting
@@ -116,6 +165,8 @@ python3 .../vmanager.py approve al        # or: reject al "comments"
 python3 .../vmanager.py answer Q3 "..."   # answer a spec question
 python3 .../vmanager.py resolve E2 "..."  # decide an escalation
 python3 .../vmanager.py run               # continue
+python3 .../vmanager.py site              # rebuild the project site now
+python3 .../vmanager.py supervision       # what the supervisor found
 ```
 
 Run it where the agents may use the grid (e.g. in your `qrun -i` session).
@@ -128,6 +179,7 @@ with `rules set agents_runtime model=opus` (per role:
 ```
 manager/    vmanager.py (CLI), pipeline.py (flow), runner.py (one agent run),
             ownership.py, state.py, config.py (project + rules), schemas.py,
+            sitefacts.py (status per AL ID for the site), supervisor.py,
             vai_sim.py (compile/simulate helper), web.py (progress page and
             dashboard), roles.json (who owns what)
 agents/     one prompt per role

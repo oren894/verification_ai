@@ -33,6 +33,12 @@ class State:
             web.write_static(self.project, self)
         except Exception as e:  # the page must never stop a run
             print(f"     (dashboard not updated: {e})")
+        try:  # keep the site's status current between site-author runs
+            if self.project.rule_on("site") and os.path.isdir(self.project.path("site")):
+                import sitefacts
+                sitefacts.write_facts_js(self.project, state=self)
+        except Exception as e:
+            print(f"     (site facts not updated: {e})")
 
     def stage(self, stage_id):
         return self.d["stages"].setdefault(stage_id, {"status": "pending"})

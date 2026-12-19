@@ -9,6 +9,7 @@ import json
 import os
 
 from runner import AgentError, run_agent
+from supervisor import SupervisorStop
 
 
 MANAGER_FILES = ("docs/spec_questions.md", "docs/spec_answers.md", "docs/decisions.md")
@@ -91,6 +92,9 @@ def call(project, state, role_name, task, kind, payload=None, label=""):
         answer = run_agent(project, state, role_name, task, kind, payload, label)
     except AgentError as e:
         escalate(project, state, label or role_name, f"agent run failed: {e}", {"role": role_name})
+    except SupervisorStop as s:
+        escalate(project, state, label or role_name,
+                 f"supervisor {s.record['id']}: {s.record['summary']}", s.record)
     absorb(project, state, role_name, answer)
     return answer
 
@@ -309,7 +313,10 @@ def closure_stage(project, state):
                       "debug", {"iteration": it}, label=f"closure:{it}")
         st["iteration"] = it
         st["coverage"] = answer.get("coverage_percent")
+        st["holes"] = answer.get("coverage_holes", [])
+        st["al_coverage"] = answer.get("al_coverage", [])
         state.save()
+        publish_site(project, state, f"closure:{it}")
         drain_change_requests(project, state, "closure")
         if answer.get("coverage_percent") is not None and answer["coverage_percent"] >= goal:
             break
@@ -340,6 +347,64 @@ def closure_stage(project, state):
 
 
 # ---------------------------------------------------------------------------
+# Project site
+# ---------------------------------------------------------------------------
+SITE_TASK = (
+    "Task `publish`: build or update the project site in site/ (see your role). "
+    "The data for this task says why it runs now and what changed. The facts file is "
+    "{facts}; the same facts are in site/data/facts.js, which the manager rewrites "
+    "on every change: your pages read status from it, never hard-code it.")
+
+
+def publish_site(project, state, reason, force=False):
+    """Run the site author. Never stops the run: a failure is recorded, not escalated."""
+    import sitefacts
+
+    rule = project.rule("site")
+    if not force:
+        if not rule.get("enabled", False):
+            return
+        when = rule.get("after", "all")
+        tag = reason.split(":")[0]
+        if when != "all" and tag not in when:
+            return
+    site = state.d.setdefault("site", {"runs": []})
+    facts = sitefacts.prepare(project, state)
+    sitefacts.write_facts_js(project, facts)
+    payload = {"reason": reason,
+               "last_published": site.get("last_reason"),
+               "problems_last_time": site.get("problems", []),
+               "facts_file": project.path(".vai", "site", "facts.json"),
+               "spec_html": facts["spec_rendered"],
+               "totals": facts["totals"],
+               "stages": facts["stages"]}
+    print(f"== site ({reason})", flush=True)
+    retries = rule.get("max_fix_attempts", 1)
+    for attempt in range(retries + 1):
+        try:
+            answer = run_agent(project, state, "site_author",
+                               SITE_TASK.format(facts=payload["facts_file"]), "site",
+                               payload, label=f"site:{reason}")
+        except (AgentError, SupervisorStop) as e:
+            site["problems"] = [f"site agent stopped: {e}"]
+            state.save()
+            return
+        for q in answer.get("spec_questions", []):
+            state.add_question("site_author", dict(q, blocking=False))
+        facts = sitefacts.prepare(project, state)
+        sitefacts.write_facts_js(project, facts)
+        problems = sitefacts.check_site(project, facts)
+        site.update(last_reason=reason, problems=problems,
+                    fact_problems=answer.get("fact_problems", []),
+                    pages=answer.get("pages", []), summary=answer.get("summary", ""))
+        site["runs"].append({"reason": reason, "problems": len(problems)})
+        state.save()
+        if not problems:
+            return
+        payload = dict(payload, reason=f"{reason} (fix)", problems_last_time=problems)
+
+
+# ---------------------------------------------------------------------------
 # Main loop
 # ---------------------------------------------------------------------------
 def run(project, state, only=None, until=None):
@@ -360,6 +425,7 @@ def run(project, state, only=None, until=None):
             closure_stage(project, state)
         else:
             review_stage(project, state, stage_id, author, task, reviewers, two_way)
+        publish_site(project, state, stage_id)
         if gates.get("enabled") and stage_id in gates.get("stages", []) \
                 and state.d["gates"].get(stage_id) != "approved":
             state.d["gates"][stage_id] = "pending"

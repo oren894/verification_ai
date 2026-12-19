@@ -4,9 +4,11 @@ import datetime
 import json
 import os
 import subprocess
+import time
 
 import ownership
 import schemas
+import supervisor
 from config import VAI_HOME, today_mm_yyyy
 
 READ_TOOLS = ["Read", "Glob", "Grep"]
@@ -50,6 +52,12 @@ def _inputs_section(project, role):
         lines.append("- Reusable IPs (read-only): " + ", ".join(project.ip_dirs()))
     if "env" in want:
         lines.append(f"- The environment built so far: {project.root} (sv/, list_full.f, scripts/)")
+    if "reports" in want:
+        lines.append(f"- Debug and coverage reports: {project.path('reports')}")
+    if "site_facts" in want:
+        lines.append(f"- Site facts from the manager (status per AL ID, binding): "
+                     f"{project.path('.vai', 'site', 'facts.json')}; pre-rendered spec HTML in "
+                     f"{project.path('.vai', 'site', 'spec')}")
     return "\n".join(lines)
 
 
@@ -106,6 +114,9 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
     deny = []
     for d in extra_dirs:
         deny += [f"Edit(/{d}/**)", f"Write(/{d}/**)"]
+    # The manager's own records (state, logs, sim journal, site facts) are never agents' to write.
+    for d in (project.path(".vai"), project.path("site", "data")):
+        deny += [f"Edit(/{d}/**)", f"Write(/{d}/**)"]
     settings = {"permissions": {"deny": deny}}
 
     owns = _owns(project, role)
@@ -130,6 +141,7 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
             cmd += ["--add-dir", d]
 
         before = ownership.snapshot(project.root)
+        t0 = time.time()
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         print(f"  -> {role_name} [{label or kind}] (model {model}) ...", flush=True)
         try:
@@ -165,12 +177,16 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
         print(f"     {answer.get('summary', '')[:300]}", flush=True)
 
         if not violations:
+            _supervise(project, state, role_name, label or kind, kind, answer, attempt,
+                       before, allowed_changes, violations, t0)
             return answer
         print(f"     ownership: reverted {len(violations)} change(s) outside {role_name}'s files",
               flush=True)
         if attempt == 2:
             answer.setdefault("summary", "")
             answer["summary"] += f" [manager: reverted out-of-ownership changes {violations}]"
+            _supervise(project, state, role_name, label or kind, kind, answer, attempt,
+                       before, allowed_changes, violations, t0)
             return answer
         prompt = (prompt + "\n\n# Ownership violation in your previous attempt\n\n"
                   "These changes were outside your files and were reverted: "
@@ -178,6 +194,20 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
                   + ". Redo the task touching only your files; put what you need from others "
                     "in change_requests.")
     return answer
+
+
+def _supervise(project, state, role_name, label, kind, answer, attempt, before,
+               changes, violations, t0):
+    """Hand the run to the supervisor (never for the supervisor's own runs)."""
+    if role_name == "supervisor" or not project.rule_on("supervisor"):
+        return
+    after = ownership.snapshot(project.root)
+    diff, added, removed = supervisor.diffs(before, after, changes)
+    run = {"role": role_name, "label": label, "kind": kind, "answer": answer,
+           "attempt": attempt, "changes": changes, "violations": violations,
+           "sim_calls": supervisor.sim_calls(project, t0, time.time()),
+           "before": before, "after": after, "diff": diff, "added": added, "removed": removed}
+    supervisor.supervise(project, state, run, run_agent)
 
 
 def _write_log(project, stamp, role_name, log):

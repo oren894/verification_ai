@@ -243,5 +243,35 @@
     "owns": [
       "reports/**"
     ]
+  },
+  "site_author": {
+    "prompt": "agents/site_author.md",
+    "access": "write",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "vp",
+      "conventions",
+      "env",
+      "reports",
+      "site_facts"
+    ],
+    "owns": [
+      "site/**"
+    ]
+  },
+  "supervisor": {
+    "prompt": "agents/supervisor.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "vp",
+      "conventions",
+      "env"
+    ],
+    "owns": []
   }
 }

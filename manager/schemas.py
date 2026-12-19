@@ -107,6 +107,32 @@ DEBUG = _obj(dict({
         "al_id": STR, "coverpoint": STR, "detail": STR,
         "owner_role": {"type": "string", "enum": ["sequences_author", "coverage_author"]},
     })),
+    "al_coverage": _arr(_obj({
+        "al_id": STR,
+        "status": {"type": "string", "enum": ["hit", "partial", "missed", "no coverage"]},
+        "percent": {"type": ["number", "null"]},
+        "detail": STR,
+    })),
+}, **COMMON))
+
+SITE = _obj(dict({
+    "summary": STR,
+    "status": {"type": "string", "enum": ["done", "blocked"]},
+    "files_written": _arr(STR),
+    "pages": _arr(_obj({"file": STR, "title": STR, "shows": STR})),
+    "fact_problems": _arr(_obj({"al_id": STR, "problem": STR})),
+}, **COMMON))
+
+SUPERVISE = _obj(dict({
+    "summary": STR,
+    "findings": _arr(_obj({
+        "id": STR,
+        "confirmed": BOOL,
+        "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
+        "what": STR,
+        "evidence": STR,
+        "reason": STR,
+    })),
 }, **COMMON))
 
 BY_KIND = {
@@ -115,4 +141,6 @@ BY_KIND = {
     "merge": MERGE,
     "confirm": CONFIRM,
     "debug": DEBUG,
+    "site": SITE,
+    "supervise": SUPERVISE,
 }

@@ -10,6 +10,8 @@
     vmanager.py resolve En "decision"
     vmanager.py rule-change RCn applied|rejected "note"
     vmanager.py web [--host 127.0.0.1] [--port 8765]     # review dashboard
+    vmanager.py site [--facts-only]                      # rebuild the project site now
+    vmanager.py supervision                              # what the supervisor found
 
 All commands take --project DIR (default: current directory).
 """
@@ -211,8 +213,9 @@ def cmd_resolve(project, state, args):
     e["status"], e["decision"] = "resolved", args.text
     stage_id = e["stage"].split(":")[0]
     st = state.d["stages"].get(stage_id)
+    authored = {s[0] for s in pipeline.STAGES if s[1]}
     if st is not None:
-        if "round" in st:
+        if "round" in st or stage_id in authored:
             st["round"] = 0
             st["human_notes"] = [{"id": f"{e['id']}-decision", "severity": "blocker",
                                   "location": e["what"], "issue": args.text,
@@ -234,6 +237,37 @@ def cmd_rule_change(project, state, args):
     _decision_log(project, f"- Rule change {rc['id']} on `{rc['rule_id']}` {args.verdict}: "
                            f"{rc['proposed_change']} {args.note or ''}")
     print(f"{rc['id']} {args.verdict}")
+
+
+def cmd_site(project, state, args):
+    import sitefacts
+    if args.facts_only:
+        facts = sitefacts.prepare(project, state)
+        sitefacts.write_facts_js(project, facts)
+        print(f"facts: {project.path('.vai', 'site', 'facts.json')}")
+        print(f"       {project.path('site', 'data', 'facts.js')}")
+        return 0
+    pipeline.publish_site(project, state, "manual", force=True)
+    site = state.d.get("site", {})
+    print(site.get("summary", ""))
+    for p in site.get("problems", []):
+        print("  problem: " + p)
+    print(f"site: {project.path('site', 'index.html')}")
+    return 1 if site.get("problems") else 0
+
+
+def cmd_supervision(project, state, _args):
+    recs = state.d.get("supervision", [])
+    if not recs:
+        print("The supervisor has found nothing.")
+    for r in recs:
+        print(f"{r['id']} {r['time']} {r['role']} [{r['step']}]"
+              + ("  STOPPED THE RUN" if r["stopped"] else ""))
+        for f in r["findings"]:
+            tag = f"dismissed: {f['dismissed']}" if "dismissed" in f else f["severity"]
+            print(f"   - {f['what']}  ({tag})")
+        if r.get("review"):
+            print(f"   supervisor: {r['review']}")
 
 
 def main(argv=None):
@@ -275,6 +309,10 @@ def main(argv=None):
     p = sub.add_parser("web")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
+    p = sub.add_parser("site")
+    p.add_argument("--facts-only", action="store_true",
+                   help="only refresh the status data, no agent run")
+    sub.add_parser("supervision")
     p = sub.add_parser("rule-change")
     p.add_argument("id")
     p.add_argument("verdict")
@@ -300,7 +338,8 @@ def main(argv=None):
         print(f"progress page: {project.path(dash.get('static_file', 'vai_dashboard.html'))}")
     handler = {"rules": cmd_rules, "run": cmd_run, "status": cmd_status,
                "approve": cmd_approve, "reject": cmd_reject, "answer": cmd_answer,
-               "resolve": cmd_resolve, "rule-change": cmd_rule_change}[args.cmd]
+               "resolve": cmd_resolve, "rule-change": cmd_rule_change,
+               "site": cmd_site, "supervision": cmd_supervision}[args.cmd]
     return handler(project, state, args) or 0
 
 

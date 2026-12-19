@@ -27,3 +27,11 @@ Run the regression the VP names with coverage (`regress --coverage`), then
 Each hole: `owner_role` = `sequences_author` when stimulus does not reach it,
 `coverage_author` when the coverpoint itself is wrong (impossible bin, wrong
 sampling). Write `reports/coverage_<n>.md`. Set `coverage_percent`.
+
+Also fill `al_coverage`: one entry for **every AL ID** of the AL, from the
+report, never from what the code intends: `hit` (all its bins hit), `partial`
+(some; give `percent`), `missed` (none), `no coverage` (no coverpoint carries
+its `// AL:` tag). `detail` names the covergroup / coverpoint and the bins
+still open. The project site shows these as the AL's "Checked" status.
+
+In the `debug` task `al_coverage` is empty.

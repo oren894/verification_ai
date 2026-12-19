@@ -54,6 +54,21 @@ coverage. Requirements the owner set:
   agent change requests routed (bug found and fixed: requests aimed at
   manager-kept docs are now recorded instead of escalated).
 
+## Added: project site agent and supervisor
+
+- `site_author` builds `site/` after every stage; statuses come only from the
+  manager (`sitefacts.py` → `site/data/facts.js`). `debug_runner` now returns
+  `al_coverage` (per-ID result) in the coverage task.
+- `supervisor` checks every agent run (claims vs the vai_sim journal, red
+  flags in the diff, AL status edits, tag removal) and stops the run on
+  confirmed blockers.
+- Tested with a stub `claude`: AL stage + site build; a coverage author that
+  claims `compiled: pass` without compiling and adds `$assertoff` is stopped
+  (E1), a false "files written" claim is dismissed by the supervisor; resolve
+  forwards the decision to the author; dashboard `/site/` and `/supervision`.
+- Not tested with real models: the quality of the pages the site agent
+  writes, and the supervisor agent's judgement.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

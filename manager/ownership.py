@@ -10,6 +10,8 @@ import os
 # Scratch and tool output: never owned, never reverted.
 EXCLUDED_DIRS = {".git", ".vai", "runspace", "xcelium.d", "cov_work", "__pycache__", "waves.shm"}
 EXCLUDED_FILES = {"vai_dashboard.html", "vai_dashboard.html.tmp"}
+# Written by the manager itself (may happen while an agent runs): never reverted.
+EXCLUDED_PATHS = {"site/data/facts.js", "site/data/facts.js.tmp"}
 MAX_FILE_BYTES = 20 * 1024 * 1024
 
 
@@ -21,6 +23,8 @@ def _walk(root):
                 continue
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if rel in EXCLUDED_PATHS:
+                continue
             yield rel, full
 
 

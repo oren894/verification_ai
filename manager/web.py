@@ -53,8 +53,17 @@ def _inline(text):
     return t
 
 
-def markdown(md):
-    out, lines, i = [], md.splitlines(), 0
+def _slug(text, used):
+    base = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
+    slug, n = base, 2
+    while slug in used:
+        slug, n = f"{base}-{n}", n + 1
+    used.add(slug)
+    return slug
+
+
+def markdown(md, anchors=False):
+    out, lines, i, used = [], md.splitlines(), 0, set()
     while i < len(lines):
         line = lines[i]
         if line.startswith("```"):
@@ -66,7 +75,9 @@ def markdown(md):
             out.append("<pre>" + html.escape("\n".join(block)) + "</pre>")
         elif re.match(r"#{1,6} ", line):
             level = len(line.split(" ")[0])
-            out.append(f"<h{level + 1}>{_inline(line[level + 1:])}</h{level + 1}>")
+            text = line[level + 1:]
+            ident = f' id="{_slug(text, used)}"' if anchors else ""
+            out.append(f"<h{level + 1}{ident}>{_inline(text)}</h{level + 1}>")
         elif line.startswith("|"):
             rows = []
             while i < len(lines) and lines[i].startswith("|"):
@@ -98,7 +109,8 @@ def markdown(md):
 # ---------------------------------------------------------------------------
 LIVE_NAV = (("/", "Progress"), ("/doc?name=al", "AL"), ("/doc?name=vp", "VP"),
             ("/reviews", "Reviews"), ("/doc?name=spec_questions", "Questions"),
-            ("/doc?name=decisions", "Decisions"), ("/rules", "Rules"), ("/runs", "Agent runs"))
+            ("/doc?name=decisions", "Decisions"), ("/supervision", "Supervisor"),
+            ("/rules", "Rules"), ("/runs", "Agent runs"), ("/site/index.html", "Project site"))
 
 
 def page(title, body, nav_items=LIVE_NAV, refresh=None):
@@ -236,6 +248,28 @@ def reviews_page(state):
     return page("Reviews", body or "<p class='muted'>No review rounds yet.</p>")
 
 
+def supervision_page(state):
+    recs = state.d.get("supervision", [])
+    if not recs:
+        return page("Supervisor", "<p class='muted'>The supervisor has found nothing so far.</p>")
+    body = ""
+    for r in reversed(recs):
+        rows = ""
+        for f in r["findings"]:
+            sev = "dismissed" if "dismissed" in f else f["severity"]
+            note = f.get("dismissed") or f.get("reason", "")
+            rows += (f"<tr><td class='sev-{sev}'>{sev}</td><td>{_inline(f['what'])}</td>"
+                     f"<td><pre>{html.escape(f.get('evidence', '')[:1500])}</pre></td>"
+                     f"<td>{f.get('source', '')}</td><td>{_inline(note)}</td></tr>")
+        stop = " — <b class='sev-blocker'>stopped the run</b>" if r["stopped"] else ""
+        body += (f"<div class='card{' wait' if r['stopped'] else ''}'><b>{r['id']}</b> {r['time']} — "
+                 f"{r['role']} <code>{html.escape(r['step'])}</code>{stop}"
+                 f"<p class='muted'>{_inline(r.get('review', ''))}</p><table><tr><th>Severity</th>"
+                 f"<th>What</th><th>Evidence</th><th>Found by</th><th>Supervisor</th></tr>{rows}"
+                 f"</table></div>")
+    return page("Supervisor", body)
+
+
 def rules_page(project, state):
     ok = state.d.get("rules_confirmed") == project.rules_fingerprint()
     body = (f"<p>Confirmed: <b>{'yes' if ok else 'NO'}</b>. Change rules with "
@@ -285,11 +319,15 @@ def write_static(project, state):
         ("reviews", "Reviews", _main(reviews_page(state))),
         ("questions", "Questions", _main(doc_page(project, "spec_questions"))),
         ("decisions", "Decisions", _main(doc_page(project, "decisions"))),
+        ("supervision", "Supervisor", _main(supervision_page(state))),
         ("runs", "Agent runs", _main(runs_page(project))),
     ]
     body = "".join(f"<section id='{sid}'><h2>{title}</h2>{content}</section>"
                    for sid, title, content in sections)
-    live = (f"<p class='muted'>Read-only view, refreshed every {cfg.get('refresh_s', 30)} s. "
+    site_link = ("<p><a href='site/index.html'><b>Open the project site</b></a> — spec, AL, VP "
+                 "and coverage per AL ID.</p>" if os.path.exists(project.path("site", "index.html"))
+                 else "")
+    live = site_link + (f"<p class='muted'>Read-only view, refreshed every {cfg.get('refresh_s', 30)} s. "
             f"To act from the browser: <code>vmanager.py web</code> (or <code>run --web</code>), "
             f"port {cfg.get('port', 8765)}.</p>")
     out = page(f"{project.block} verification", live + body,
@@ -319,6 +357,24 @@ def make_handler(project_root, commands):
             self.end_headers()
             self.wfile.write(data)
 
+        def _static(self, project, rel):
+            base = os.path.realpath(project.path("site"))
+            full = os.path.realpath(os.path.join(base, urllib.parse.unquote(rel)))
+            if not full.startswith(base + os.sep) or not os.path.isfile(full):
+                self._send(page("Not found", "<p>The site has no such page yet: "
+                                "<code>vmanager.py site</code> builds it.</p>"), 404)
+                return
+            types_ = {".html": "text/html; charset=utf-8", ".css": "text/css",
+                      ".js": "application/javascript", ".svg": "image/svg+xml",
+                      ".png": "image/png", ".json": "application/json"}
+            with open(full, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", types_.get(os.path.splitext(full)[1], "application/octet-stream"))
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def log_message(self, *args):
             pass
 
@@ -336,6 +392,10 @@ def make_handler(project_root, commands):
                 self._send(rules_page(project, state))
             elif url.path == "/runs":
                 self._send(runs_page(project))
+            elif url.path == "/supervision":
+                self._send(supervision_page(state))
+            elif url.path.startswith("/site/"):
+                self._static(project, url.path[len("/site/"):] or "index.html")
             else:
                 self._send(page("Not found", "<p>Not found.</p>"), 404)
 

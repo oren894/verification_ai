@@ -75,6 +75,20 @@ DEFAULT_RULES = {
                                 "and the interactive dashboard's address.",
                        "static_file": "vai_dashboard.html", "refresh_s": 30,
                        "host": "127.0.0.1", "port": 8765, "serve_during_run": False},
+    "site":           {"enabled": True, "kind": "enforced",
+                       "about": "The project site (site/index.html) written by the site_author agent: "
+                                "spec, AL, VP, coverage and status per AL ID. `after`: \"all\" or a "
+                                "list of stage ids after which it is rebuilt.",
+                       "after": "all", "max_fix_attempts": 1},
+    "supervisor":     {"enabled": True, "kind": "enforced",
+                       "about": "After every agent run: check its claims against the sim journal and "
+                                "its diff for ways to fake green (red_flags); the supervisor agent "
+                                "confirms or dismisses (agent_review: flagged/always/never); confirmed "
+                                "findings at escalate_severity or above stop the run.",
+                       "agent_review": "flagged", "escalate_severity": "blocker",
+                       "red_flags": None,
+                       "allow": {"pass_banner": ["environment_author"],
+                                 "severity_demotion": [], "ignore_bins": []}},
     "agents_runtime": {"enabled": True, "kind": "enforced",
                        "about": "How agent runs are launched.",
                        "claude": "claude", "model": "opus", "effort": "",

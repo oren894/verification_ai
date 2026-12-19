@@ -272,5 +272,35 @@ def coverage(project, runspace, stamp):
     return 1
 
 
+def journal(argv, rc, started):
+    """Append this call to .vai/sim_calls.jsonl: the supervisor checks claims against it."""
+    try:
+        args = list(argv if argv is not None else sys.argv[1:])
+        root = "."
+        if "--project" in args:
+            root = args[args.index("--project") + 1]
+        path = os.path.join(os.path.abspath(root), ".vai", "sim_calls.jsonl")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        cmd = next((a for a in args if a in ("compile", "run", "regress", "coverage")), "?")
+        with open(path, "a") as f:
+            f.write(json.dumps({"start": started, "end": time.time(), "cmd": cmd,
+                                "args": args, "rc": rc}) + "\n")
+    except Exception:
+        pass
+
+
+def _main_journaled(argv=None):
+    started = time.time()
+    rc = 1
+    try:
+        rc = main(argv)
+        return rc
+    except SystemExit as e:
+        rc = e.code if isinstance(e.code, int) else 1
+        raise
+    finally:
+        journal(argv, rc, started)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_main_journaled())
