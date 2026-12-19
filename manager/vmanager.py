@@ -12,6 +12,7 @@
     vmanager.py web [--host 127.0.0.1] [--port 8765]     # review dashboard
     vmanager.py site [--facts-only]                      # rebuild the project site now
     vmanager.py supervision                              # what the supervisor found
+    vmanager.py limits [--ask]                           # run conditions (asked at init)
 
 All commands take --project DIR (default: current directory).
 """
@@ -34,19 +35,69 @@ from state import State                           # noqa: E402
 # ---------------------------------------------------------------------------
 # Rules: checked, asked, changeable
 # ---------------------------------------------------------------------------
+def rules_snapshot(project):
+    """Per rule: its settings and the hash of its text, to show only what changed."""
+    import hashlib
+    snap = {}
+    for rid, r in project.cfg["rules"].items():
+        text = project.rule_text(rid) if rid in PROMPT_RULES else ""
+        if rid == "conventions" and os.path.exists(project.conventions_file()):
+            with open(project.conventions_file()) as f:
+                text += f.read()
+        snap[rid] = {"settings": json.loads(json.dumps(r)),
+                     "text_sha": hashlib.sha256(text.encode()).hexdigest()}
+    return snap
+
+
+def rules_changes(old, new):
+    out = []
+    for rid in sorted(set(old) | set(new)):
+        a, b = old.get(rid), new.get(rid)
+        if a == b:
+            continue
+        if a is None:
+            out.append(f"  {rid}: new rule {json.dumps(b['settings'])}")
+            continue
+        if b is None:
+            out.append(f"  {rid}: removed")
+            continue
+        for k in sorted(set(a["settings"]) | set(b["settings"])):
+            if k == "about":
+                continue
+            va, vb = a["settings"].get(k), b["settings"].get(k)
+            if va != vb:
+                out.append(f"  {rid}.{k}: {json.dumps(va)} -> {json.dumps(vb)}")
+        if a["text_sha"] != b["text_sha"]:
+            out.append(f"  {rid}: its text changed (vmanager.py rules show {rid})")
+    return out
+
+
+def confirm_rules(project, state):
+    state.d["rules_confirmed"] = project.rules_fingerprint()
+    state.d["rules_confirmed_snapshot"] = rules_snapshot(project)
+    state.save()
+
+
 def ensure_rules_confirmed(project, state, interactive):
     fp = project.rules_fingerprint()
     if state.d.get("rules_confirmed") == fp:
         return True
-    print("The rules have not been confirmed, or changed since they were confirmed:\n")
-    print(project.rules_summary())
+    old = state.d.get("rules_confirmed_snapshot")
+    changes = rules_changes(old, rules_snapshot(project)) if old else []
+    if old and changes:
+        print("These rules changed since you confirmed them:\n")
+        print("\n".join(changes))
+    else:
+        print("The rules have not been confirmed yet:\n")
+        print(project.rules_summary())
+        print("\nRun conditions (what agents may run, and how):")
+        print(run_conditions_text(project))
     print("\nShow a rule's full text with `vmanager.py rules show ID`; change it with "
           "`rules set`, `rules edit`, `rules enable/disable`.")
     if interactive and sys.stdin.isatty():
         reply = input("\nConfirm these rules and continue? [y/N] ").strip().lower()
         if reply == "y":
-            state.d["rules_confirmed"] = fp
-            state.save()
+            confirm_rules(project, state)
             return True
     print("\nNot confirmed. Run `vmanager.py rules confirm` when they are right.")
     return False
@@ -97,11 +148,91 @@ def cmd_rules(project, state, args):
         project.save()
         print(f"Edit {dest}; the project now uses it for rule {rid}. Then `rules confirm`.")
     elif action == "confirm":
-        state.d["rules_confirmed"] = project.rules_fingerprint()
-        state.save()
+        confirm_rules(project, state)
         print("rules confirmed")
     else:
         raise SystemExit(f"unknown rules action {action}")
+
+
+# ---------------------------------------------------------------------------
+# Run conditions: asked once at init, enforced by vai_sim, re-confirmed on change
+# ---------------------------------------------------------------------------
+CONDITIONS = [  # (rule, key, question, kind)
+    ("eda", "launcher", "How are jobs launched: qrun / direct / custom", "str"),
+    ("eda", "qrun_path", "Path of the qrun wrapper", "str"),
+    ("eda", "queue", "Grid queue (empty = default)", "str"),
+    ("eda", "cpus", "CPUs per job", "int"),
+    ("eda", "mem", "Memory per job (e.g. 5G)", "str"),
+    ("eda", "max_parallel", "Jobs at the same time", "int"),
+    ("run_limits", "commands", "Allowed commands (comma list of compile,run,regress,coverage)", "list"),
+    ("run_limits", "tests", "Allowed tests (comma list of patterns, empty = any)", "list"),
+    ("run_limits", "max_jobs_per_call", "Most jobs in one regression call", "int"),
+    ("run_limits", "max_seeds_per_test", "Most seeds per test in one call", "int"),
+    ("run_limits", "max_jobs_per_day", "Most jobs per day (empty = no limit)", "int?"),
+    ("run_limits", "coverage_runs", "Allow runs with coverage (y/n)", "bool"),
+    ("run_limits", "hours", "Allowed hours, e.g. 20:00-07:00 (empty = any time)", "str"),
+]
+
+
+def run_conditions_text(project):
+    lines = []
+    for rid, key, question, _kind in CONDITIONS:
+        if rid == "eda" and key == "qrun_path" and project.rule("eda").get("launcher") != "qrun":
+            continue
+        lines.append(f"  {question:62s} {json.dumps(project.rule(rid).get(key))}")
+    if not project.rule_on("run_limits"):
+        lines.append("  (rule run_limits is disabled: vai_sim does not enforce the limits)")
+    return "\n".join(lines)
+
+
+def _convert(kind, text):
+    text = text.strip()
+    if kind == "int":
+        return int(text)
+    if kind == "int?":
+        return int(text) if text else None
+    if kind == "list":
+        return [x.strip() for x in text.split(",") if x.strip()]
+    if kind == "bool":
+        return text.lower() in ("y", "yes", "true", "1")
+    return text
+
+
+def ask_run_conditions(project):
+    """Ask each condition with the current value as default; save to vai.json."""
+    print("\nRun conditions — what the agents may run and how. Enter keeps the value shown.\n")
+    rules = project.raw.setdefault("rules", {})
+    for rid, key, question, kind in CONDITIONS:
+        if rid == "eda" and key == "qrun_path" and project.rule("eda").get("launcher") != "qrun":
+            continue
+        cur = project.rule(rid).get(key)
+        shown = ",".join(cur) if isinstance(cur, list) else ("" if cur is None else
+                                                              ("y" if cur is True else
+                                                               "n" if cur is False else cur))
+        while True:
+            reply = input(f"{question} [{shown}]: ")
+            if not reply.strip():
+                break
+            try:
+                value = _convert(kind, reply)
+            except ValueError:
+                print("  not a number, try again")
+                continue
+            rules.setdefault(rid, {})[key] = value
+            project.cfg["rules"][rid][key] = value
+            break
+    project.save()
+
+
+def cmd_limits(project, state, args):
+    if args.ask:
+        if not sys.stdin.isatty():
+            raise SystemExit("limits --ask needs a terminal; or use `rules set run_limits key=value`")
+        ask_run_conditions(project)
+        project = Project(project.root)
+    print("Run conditions:\n" + run_conditions_text(project))
+    ok = state.d.get("rules_confirmed") == project.rules_fingerprint()
+    print("\nConfirmed: " + ("yes" if ok else "NO — `vmanager.py rules confirm` (or the next `run` asks)"))
 
 
 # ---------------------------------------------------------------------------
@@ -134,6 +265,11 @@ def cmd_init(args):
     project = Project(root)
     if not project.specs():
         print(f"warning: no spec file matches {project.cfg['specs']}")
+    if sys.stdin.isatty():
+        ask_run_conditions(project)
+        project = Project(root)
+    else:
+        print("Set the run conditions with `vmanager.py limits --ask` (or `rules set`).")
     ensure_rules_confirmed(project, State(project), interactive=True)
 
 
@@ -313,6 +449,8 @@ def main(argv=None):
     p.add_argument("--facts-only", action="store_true",
                    help="only refresh the status data, no agent run")
     sub.add_parser("supervision")
+    p = sub.add_parser("limits", help="show the run conditions; --ask to change them")
+    p.add_argument("--ask", action="store_true")
     p = sub.add_parser("rule-change")
     p.add_argument("id")
     p.add_argument("verdict")
@@ -339,7 +477,8 @@ def main(argv=None):
     handler = {"rules": cmd_rules, "run": cmd_run, "status": cmd_status,
                "approve": cmd_approve, "reject": cmd_reject, "answer": cmd_answer,
                "resolve": cmd_resolve, "rule-change": cmd_rule_change,
-               "site": cmd_site, "supervision": cmd_supervision}[args.cmd]
+               "site": cmd_site, "supervision": cmd_supervision,
+               "limits": cmd_limits}[args.cmd]
     return handler(project, state, args) or 0
 
 

@@ -163,6 +163,8 @@ def _coverage(state):
         "percent": st.get("coverage"),
         "iteration": st.get("iteration"),
         "per_id": {c["al_id"]: c for c in st.get("al_coverage", [])},
+        "source": st.get("al_coverage_source"),
+        "disagree": st.get("al_coverage_disagree", []),
         "holes": {h["al_id"]: h for h in st.get("holes", [])},
     }
 
@@ -240,6 +242,7 @@ def collect(project, state):
         },
         "stages": stages,
         "coverage": {"ran": cov["ran"], "percent": cov["percent"], "iteration": cov["iteration"],
+                     "source": cov["source"], "agent_disagreed_on": cov["disagree"],
                      "goal_percent": project.rule("loops").get("coverage_goal_percent")},
         "totals": totals,
         "attributes": attributes,
@@ -253,6 +256,7 @@ def collect(project, state):
                             "no": "no `AL:` tag in sv/ names the ID"},
             "checked": {"hit": "covered and hit in the last coverage run",
                         "partial": "some bins hit", "missed": "coverage exists, not hit",
+                        "not in report": "tagged, but the item is missing from the imc report",
                         "no coverage": "coverage run, but nothing covers the ID",
                         "not run": "no coverage run yet",
                         "waived": "waived by a human decision"},

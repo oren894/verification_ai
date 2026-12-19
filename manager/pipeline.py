@@ -7,6 +7,7 @@ up from the same point.
 
 import json
 import os
+import time
 
 from runner import AgentError, run_agent
 from supervisor import SupervisorStop
@@ -308,13 +309,14 @@ def closure_stage(project, state):
     while st.get("iteration", 0) < limit:
         check_pause(state)
         it = st.get("iteration", 0) + 1
+        t0 = time.time()
         answer = call(project, state, "debug_runner",
                       f"Task `coverage`, iteration {it}. Goal: {goal}% functional coverage.",
                       "debug", {"iteration": it}, label=f"closure:{it}")
         st["iteration"] = it
         st["coverage"] = answer.get("coverage_percent")
         st["holes"] = answer.get("coverage_holes", [])
-        st["al_coverage"] = answer.get("al_coverage", [])
+        record_al_coverage(project, st, answer.get("al_coverage", []), since=t0)
         state.save()
         publish_site(project, state, f"closure:{it}")
         drain_change_requests(project, state, "closure")
@@ -338,12 +340,79 @@ def closure_stage(project, state):
                  f"coverage {st.get('coverage')}% < {goal}% after {limit} iterations; decide waivers",
                  {"coverage": st.get("coverage")})
 
-    call(project, state, "al_author",
-         "Task `status_update`: update the Implemented / Checked columns of the AL from the "
-         "latest coverage report in reports/ (V when hit, X otherwise). Change nothing else.",
-         "author", label="closure:al_status")
+    update_al_status(project, state, st)
     st["status"] = "done"
     state.save()
+
+
+def record_al_coverage(project, st, agent_view, since):
+    """Checked per AL ID: the manager's parse of the imc report; the agent's only as fallback."""
+    import imc_report
+    import sitefacts
+
+    al_ids = [a for a, r in sitefacts.parse_al(project.al_file()).items() if not r["removed"]]
+    res, why = imc_report.evaluate(project, al_ids, since=since)
+    if res is None:
+        st["al_coverage"] = agent_view
+        st["al_coverage_source"] = f"debug_runner's answer (manager could not parse: {why})"
+        st["al_coverage_disagree"] = []
+        print(f"     coverage per AL ID from the agent: {why}", flush=True)
+        return
+    mine = {r["al_id"]: r for r in res["al_coverage"]}
+    st["al_coverage"] = res["al_coverage"]
+    st["al_coverage_source"] = f"{res['report']} (parsed by the manager, {res['entries']} entries)"
+    st["al_coverage_disagree"] = [
+        {"al_id": a["al_id"], "agent": a["status"], "report": mine[a["al_id"]]["status"]}
+        for a in agent_view if a["al_id"] in mine and a["status"] != mine[a["al_id"]]["status"]]
+    if st["al_coverage_disagree"]:
+        print(f"     debug_runner's per-ID coverage disagrees with the report on "
+              f"{len(st['al_coverage_disagree'])} ID(s); the report wins", flush=True)
+
+
+def expected_al_status(project, state):
+    import sitefacts
+    facts = sitefacts.collect(project, state)
+    return {a["id"]: {"implemented": "V" if a["implemented"] == "yes" else "X",
+                      "checked": "V" if a["checked"] == "hit" else "X",
+                      "why": f"implemented={a['implemented']}, checked={a['checked']}"}
+            for a in facts["attributes"] if not a["removed"]}
+
+
+def al_status_mismatches(project, expected):
+    import sitefacts
+    actual = sitefacts.parse_al(project.al_file())
+    out = []
+    for aid, exp in expected.items():
+        row = actual.get(aid)
+        if row is None:
+            continue
+        got = (row["al_implemented"].strip("` *").upper()[:1] or "?",
+               row["al_checked"].strip("` *").upper()[:1] or "?")
+        if got != (exp["implemented"], exp["checked"]):
+            out.append({"al_id": aid, "expected": exp, "found": {"implemented": got[0],
+                                                                  "checked": got[1]}})
+    return out
+
+
+def update_al_status(project, state, st):
+    """The AL's owner writes the columns; the manager says what they must be and checks."""
+    expected = expected_al_status(project, state)
+    task = ("Task `status_update`: set the Implemented / Checked columns of the AL to exactly "
+            "the values in the data (computed by the manager from the AL tags in sv/ and the "
+            "imc coverage report). Change nothing else in the file.")
+    send = expected
+    for _attempt in (1, 2):
+        call(project, state, "al_author", task, "author",
+             {"status": send, "source": st.get("al_coverage_source", "")},
+             label="closure:al_status")
+        wrong = al_status_mismatches(project, expected)
+        if not wrong:
+            return
+        task = ("Task `status_update`, again: these AL rows still differ from the manager's "
+                "values. Set them exactly; change nothing else.")
+        send = {w["al_id"]: expected[w["al_id"]] for w in wrong}
+    escalate(project, state, "closure", "the AL's Implemented/Checked columns do not match "
+             "the coverage report after two updates", {"mismatches": wrong})
 
 
 # ---------------------------------------------------------------------------

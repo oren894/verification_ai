@@ -14,6 +14,7 @@ Logs go to runspace/logs/ and are summarised on stdout; exit 0 = pass.
 
 import argparse
 import datetime
+import fnmatch
 import glob
 import json
 import os
@@ -177,6 +178,97 @@ def sim_args(project, listf, extra):
     return shlex.split(eda.get("sim_flags", "")) + ["-f", listf] + extra
 
 
+# ---------------------------------------------------------------------------
+# Run limits: what the human allowed when the project started (rule run_limits)
+# ---------------------------------------------------------------------------
+REFUSED = 2
+JOBS = {"count": 0, "refused": ""}
+
+
+def _mem_gb(text):
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([kKmMgGtT]?)[bB]?\s*", str(text))
+    if not m:
+        return None
+    scale = {"": 1, "k": 1 / 1024 ** 2, "m": 1 / 1024, "g": 1, "t": 1024}[m.group(2).lower()]
+    return float(m.group(1)) * scale
+
+
+def _in_hours(window, now=None):
+    m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*", window or "")
+    if not m:
+        return True
+    now = now or datetime.datetime.now()
+    t = now.hour * 60 + now.minute
+    a = int(m.group(1)) * 60 + int(m.group(2))
+    b = int(m.group(3)) * 60 + int(m.group(4))
+    return a <= t < b if a <= b else (t >= a or t < b)
+
+
+def _jobs_today(project):
+    path = project.path(".vai", "sim_calls.jsonl")
+    if not os.path.exists(path):
+        return 0
+    start = datetime.datetime.combine(datetime.date.today(), datetime.time()).timestamp()
+    n = 0
+    with open(path) as f:
+        for line in f:
+            try:
+                c = json.loads(line)
+            except ValueError:
+                continue
+            if c.get("start", 0) >= start:
+                n += int(c.get("jobs", 0))
+    return n
+
+
+def check_limits(project, args, tests, seeds_per):
+    """The reasons this call is not allowed (empty = allowed)."""
+    lim = project.rule("run_limits")
+    if not lim.get("enabled", True):
+        return []
+    eda = project.rule("eda")
+    why = []
+    if args.cmd not in lim.get("commands", []):
+        why.append(f"`{args.cmd}` is not in the allowed commands {lim.get('commands')}")
+    if getattr(args, "coverage", False) and not lim.get("coverage_runs", True):
+        why.append("runs with coverage are not allowed")
+    patterns = lim.get("tests") or []
+    for t in tests:
+        if patterns and not any(fnmatch.fnmatchcase(t, p) for p in patterns):
+            why.append(f"test `{t}` is not in the allowed tests {patterns}")
+    if seeds_per > int(lim.get("max_seeds_per_test") or seeds_per):
+        why.append(f"{seeds_per} seeds per test > max_seeds_per_test {lim['max_seeds_per_test']}")
+    jobs = max(1, len(tests) * seeds_per)
+    if jobs > int(lim.get("max_jobs_per_call") or jobs):
+        why.append(f"{jobs} jobs in one call > max_jobs_per_call {lim['max_jobs_per_call']}")
+    if getattr(args, "plusargs", "") and not lim.get("plusargs_allowed", True):
+        why.append("extra plusargs are not allowed")
+    if lim.get("max_cpus") is not None and int(eda.get("cpus", 1)) > int(lim["max_cpus"]):
+        why.append(f"eda cpus {eda.get('cpus')} > max_cpus {lim['max_cpus']}")
+    if lim.get("max_mem"):
+        want, cap = _mem_gb(eda.get("mem", "0")), _mem_gb(lim["max_mem"])
+        if want is not None and cap is not None and want > cap:
+            why.append(f"eda mem {eda.get('mem')} > max_mem {lim['max_mem']}")
+    if not _in_hours(lim.get("hours", "")):
+        why.append(f"runs are allowed only during {lim['hours']}")
+    if lim.get("max_jobs_per_day") is not None:
+        done = _jobs_today(project)
+        if done + jobs > int(lim["max_jobs_per_day"]):
+            why.append(f"{done} jobs ran today; {jobs} more would pass max_jobs_per_day "
+                       f"{lim['max_jobs_per_day']}")
+    return why
+
+
+def refuse(why):
+    JOBS["refused"] = "; ".join(why)
+    print("REFUSED by the project's run limits (rule run_limits, set by a human):")
+    for w in why:
+        print("  - " + w)
+    print("Do not try to work around this. Do what fits the limits, or propose a change in "
+          "rule_change_requests (rule_id: run_limits) with the reason.")
+    return REFUSED
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--project", default=".")
@@ -200,12 +292,25 @@ def main(argv=None):
     os.makedirs(os.path.join(runspace, "logs"), exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
 
+    if args.cmd in ("compile", "coverage"):
+        why = check_limits(project, args, [], 1)
+        if why:
+            return refuse(why)
+        JOBS["count"] = 1
     if args.cmd == "coverage":
         return coverage(project, runspace, stamp)
+    if args.cmd != "compile":
+        tests = [args.test] if args.cmd == "run" else [t for t in args.tests.split(",") if t]
+        seeds_per = 1 if args.cmd == "run" else args.seeds
+        why = check_limits(project, args, tests, seeds_per)
+        if why:
+            return refuse(why)
+        JOBS["count"] = len(tests) * seeds_per
 
     listf, skipped = resolved_filelist(project, runspace)
     if skipped:
         print("note: sub-lists not written yet, skipped: " + ", ".join(skipped))
+
 
     jobs = []
     if args.cmd == "compile":
@@ -215,8 +320,6 @@ def main(argv=None):
         run_jobs(project, runspace, jobs)
         return report([summarise(project, j, False) for j in jobs])
 
-    tests = [args.test] if args.cmd == "run" else args.tests.split(",")
-    seeds_per = 1 if args.cmd == "run" else args.seeds
     for t in tests:
         for i in range(seeds_per):
             seed = args.seed if args.cmd == "run" and args.seed is not None else random.randint(1, 2**31 - 1)
@@ -248,11 +351,12 @@ def coverage(project, runspace, stamp):
         return 1
     merged = f"vai_merged_{stamp}"
     rep = os.path.join(runspace, "logs", f"coverage_{stamp}.txt")
+    detail = os.path.join(runspace, "logs", f"coverage_detail_{stamp}.txt")
     tcl = os.path.join(runspace, "logs", f"coverage_{stamp}.tcl")
     with open(tcl, "w") as f:
         for line in eda.get("coverage_tcl", []):
             f.write(line.replace("{runs}", " ".join(runs)).replace("{merged}", merged)
-                    .replace("{report}", rep) + "\n")
+                    .replace("{report}", rep).replace("{detail}", detail) + "\n")
         f.write("exit\n")
     log = os.path.join(runspace, "logs", f"imc_{stamp}.log")
     saved = eda.get("simulator")
@@ -261,15 +365,29 @@ def coverage(project, runspace, stamp):
     run_jobs(project, runspace, [job])
     eda["simulator"] = saved
     if os.path.exists(rep):
+        for key, path in (("summary", rep), ("detail", detail)):
+            if os.path.exists(path):
+                REPORTS[key] = {"path": path, "sha256": _sha256(path)}
         with open(rep, errors="replace") as f:
             print(f.read())
-        print(f"\nreport: {rep}")
+        print(f"\nreport: {rep}" + (f"\ndetail: {detail}" if os.path.exists(detail) else ""))
         return 0
     print(f"coverage report not produced; imc log: {log}")
     if os.path.exists(log):
         with open(log, errors="replace") as f:
             print("\n".join(f.read().splitlines()[-40:]))
     return 1
+
+
+REPORTS = {}  # reports this call produced, journaled with their hash
+
+
+def _sha256(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        h.update(f.read())
+    return h.hexdigest()
 
 
 def journal(argv, rc, started):
@@ -284,7 +402,8 @@ def journal(argv, rc, started):
         cmd = next((a for a in args if a in ("compile", "run", "regress", "coverage")), "?")
         with open(path, "a") as f:
             f.write(json.dumps({"start": started, "end": time.time(), "cmd": cmd,
-                                "args": args, "rc": rc}) + "\n")
+                                "args": args, "rc": rc, "reports": REPORTS,
+                                "jobs": JOBS["count"], "refused": JOBS["refused"]}) + "\n")
     except Exception:
         pass
 

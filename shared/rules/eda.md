@@ -9,3 +9,8 @@
   permissions do not allow it.
 - A code-writing agent does not hand off until its files compile through the
   helper, or it reports `compiled: "fail"` with the reason.
+- The project has **run limits** set by a human (allowed commands and tests,
+  seeds and jobs per call, jobs per day, cpus/mem caps, coverage runs, hours).
+  The helper refuses a call outside them and says why. Do not work around a
+  refusal: do what fits, or propose a change in `rule_change_requests`
+  (`rule_id: run_limits`).

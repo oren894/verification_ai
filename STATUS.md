@@ -69,6 +69,23 @@ coverage. Requirements the owner set:
 - Not tested with real models: the quality of the pages the site agent
   writes, and the supervisor agent's judgement.
 
+## Added: imc report parser and run conditions
+
+- `imc_report.py`: Checked per AL ID computed by the manager from the imc
+  report (tag → covergroup/coverpoint → percentage); only reports whose hash
+  vai_sim journaled. Tested on two synthetic layouts (indented table, pipe
+  table), duplicate coverpoint names across covergroups, and a tampered
+  report. **Not tested on a real imc report**: the layout may need a tweak,
+  and `report -detail -metrics covergroup -out {detail}` is unverified.
+- Closure: the AL author writes the manager's V/X values; the manager checks
+  the file and escalates after a second mismatch.
+- `run_limits` rule: asked at `init` (or `limits --ask`), enforced by
+  vai_sim (refusals journaled; the supervisor flags repeated attempts).
+  Rule re-confirmation now shows only what changed.
+- Agents' Bash timeout is raised to `eda.job_timeout_s` + 10 min through the
+  `--settings` env (BASH_DEFAULT/MAX_TIMEOUT_MS) so a grid job does not cut
+  the vai_sim call; check this on site.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

@@ -34,4 +34,6 @@ report, never from what the code intends: `hit` (all its bins hit), `partial`
 its `// AL:` tag). `detail` names the covergroup / coverpoint and the bins
 still open. The project site shows these as the AL's "Checked" status.
 
-In the `debug` task `al_coverage` is empty.
+The manager also parses the imc report itself and maps it to AL IDs; where
+your `al_coverage` disagrees with its parse, the report wins and the
+disagreement is recorded. In the `debug` task `al_coverage` is empty.

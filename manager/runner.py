@@ -117,7 +117,10 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
     # The manager's own records (state, logs, sim journal, site facts) are never agents' to write.
     for d in (project.path(".vai"), project.path("site", "data")):
         deny += [f"Edit(/{d}/**)", f"Write(/{d}/**)"]
-    settings = {"permissions": {"deny": deny}}
+    # vai_sim waits for grid jobs: let its Bash call last as long as a job may.
+    job_ms = str(int(project.rule("eda").get("job_timeout_s", 7200)) * 1000 + 600000)
+    settings = {"permissions": {"deny": deny},
+                "env": {"BASH_DEFAULT_TIMEOUT_MS": job_ms, "BASH_MAX_TIMEOUT_MS": job_ms}}
 
     owns = _owns(project, role)
     prompt = build_prompt(project, role_name, task, payload)

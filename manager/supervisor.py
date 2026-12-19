@@ -158,6 +158,13 @@ def check(project, run):
             found.append(_finding("claim_al_coverage", "blocker",
                                   "reports per-AL coverage without a coverage report", ""))
 
+    # Calls refused by the run limits
+    refused = [c for c in calls if c.get("refused")]
+    if refused:
+        found.append(_finding("run_limits", "major" if len(refused) > 2 else "minor",
+                              f"tried {len(refused)} call(s) outside the run limits",
+                              "\n".join(c["refused"] for c in refused[:5])))
+
     # Claimed files
     claimed = {f.replace("\\", "/").lstrip("./") for f in answer.get("files_written", [])}
     claimed = {os.path.relpath(f, project.root).replace(os.sep, "/") if os.path.isabs(f) else f

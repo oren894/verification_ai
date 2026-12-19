@@ -85,6 +85,33 @@ remote resources) and sends it back once with what is missing. Rule `site`
 (`after`, `max_fix_attempts`); `vmanager.py site` rebuilds it now,
 `site --facts-only` refreshes only the data.
 
+## Run conditions — set once, enforced every run
+
+When you start a project (`init`), the manager asks the run conditions: how
+jobs launch (launcher, qrun path, queue, cpus, mem, jobs in parallel) and what
+agents may run (commands, test patterns, jobs per call, seeds per test, jobs
+per day, coverage runs, hours). You confirm them with the rules. `vai_sim`
+checks every call against them and refuses, with the reasons, anything
+outside; the agent then proposes a `run_limits` change for you to decide. No
+question per run.
+
+Change them any time with `vmanager.py limits --ask` or
+`rules set run_limits key=value`; the next `run` shows only what changed and
+asks you to confirm that.
+
+## Checked per AL ID — from the imc report, by the manager
+
+At each closure iteration the manager reads the imc coverage report itself
+(`manager/imc_report.py`): it finds which covergroup / coverpoint / cross
+carries each `// AL:` tag and takes its percentage from the report: `hit`,
+`partial`, `missed`, `not in report` (tagged but absent: wrong name or not
+compiled), `no coverage`. It uses only a report `vai_sim` produced: the
+report's sha256 is in the sim journal, and a changed file is refused. The
+debug runner's own per-ID view is kept only as a fallback and where it
+disagrees the report wins. At the end, the AL author writes the manager's
+Implemented / Checked values into the AL; the manager checks the file and
+escalates if it still differs after a second try.
+
 ## Supervisor — nobody does what it may not
 
 Ownership (revert) and tool limits are enforced in code. After every agent run
@@ -119,6 +146,7 @@ text in `shared/rules/<id>.md` (or a project copy) and its settings:
 | `eda` | how tools run: `launcher` = `qrun` / `direct` / `custom`, wrapper path, cpus, mem, parallel jobs, flags, coverage commands |
 | `conventions` | the coding conventions file and the reference environments |
 | `review`, `gates`, `loops`, `budget`, `agents_runtime` | rounds, sign-offs, iteration limits, spend limits, model |
+| `run_limits` | what agents may run: commands, tests, jobs, seeds, cpus/mem caps, hours |
 | `site`, `supervisor` | when the project site is rebuilt; supervisor checks, red flags, when to stop |
 
 - **Checked and asked**: `run` lists the rules and asks you to confirm them
@@ -167,6 +195,7 @@ python3 .../vmanager.py resolve E2 "..."  # decide an escalation
 python3 .../vmanager.py run               # continue
 python3 .../vmanager.py site              # rebuild the project site now
 python3 .../vmanager.py supervision       # what the supervisor found
+python3 .../vmanager.py limits [--ask]    # show / change the run conditions
 ```
 
 Run it where the agents may use the grid (e.g. in your `qrun -i` session).
@@ -180,6 +209,7 @@ with `rules set agents_runtime model=opus` (per role:
 manager/    vmanager.py (CLI), pipeline.py (flow), runner.py (one agent run),
             ownership.py, state.py, config.py (project + rules), schemas.py,
             sitefacts.py (status per AL ID for the site), supervisor.py,
+            imc_report.py (Checked per AL ID from the imc report),
             vai_sim.py (compile/simulate helper), web.py (progress page and
             dashboard), roles.json (who owns what)
 agents/     one prompt per role

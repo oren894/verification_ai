@@ -47,3 +47,11 @@ reviewers send you notes.
 Answer every note by id in `note_responses`. Fix in place; reject only with a
 spec-based reason. Bump the revision line and keep a short change log at the
 end of the file.
+
+## Task `status_update` (end of coverage closure)
+
+The data gives, per AL ID, the exact `Implemented` and `Checked` values (V /
+X), computed by the manager from the `// AL:` tags in `sv/` and its own parse
+of the imc coverage report. Write exactly those values and change nothing
+else. The manager compares the file with them afterwards; any other edit of
+these columns, at any time, is stopped by the supervisor.

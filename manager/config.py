@@ -47,9 +47,24 @@ DEFAULT_RULES = {
                        "coverage_tcl": [
                            "merge {runs} -out {merged} -overwrite -metrics all",
                            "load -run {merged}",
-                           "report -summary -metrics covergroup -out {report}"
+                           "report -summary -metrics covergroup -out {report}",
+                           "report -detail -metrics covergroup -out {detail}"
                        ],
                        "coverage_tcl_verified": False},
+    "run_limits":     {"enabled": True, "kind": "enforced",
+                       "about": "What agents may run and how much: set once when the project starts, "
+                                "enforced by vai_sim on every call (a refused call tells the agent why). "
+                                "Where/how jobs launch (launcher, queue, cpus, mem) is the eda rule.",
+                       "commands": ["compile", "run", "regress", "coverage"],
+                       "tests": [],
+                       "max_jobs_per_call": 20,
+                       "max_seeds_per_test": 10,
+                       "max_jobs_per_day": None,
+                       "max_cpus": None,
+                       "max_mem": None,
+                       "coverage_runs": True,
+                       "plusargs_allowed": True,
+                       "hours": ""},
     "traceability":   {"enabled": True, "kind": "prompt", "file": None,
                        "about": "Every artifact names the AL IDs it serves."},
     "conventions":    {"enabled": True, "kind": "prompt", "file": None,
