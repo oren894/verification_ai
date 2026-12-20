@@ -1,4 +1,4 @@
-"""Review dashboard: progress, AL/VP, review history, and the human actions.
+"""Review dashboard: progress, spec, AL/VP, reviews, and the human actions.
 
     vmanager.py web [--host 127.0.0.1] [--port 8765]
 
@@ -6,6 +6,7 @@ Standard library only. It reads the same state the manager writes and calls the
 same commands as the CLI (approve, reject, answer, resolve, rule-change, rules
 confirm), so the browser and the terminal are interchangeable. It binds to
 localhost by default: reach it through your VNC session or an SSH tunnel.
+The look comes from theme.py, shared with the agents view and the project site.
 """
 
 import html
@@ -20,37 +21,61 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pipeline
 from config import Project
 from state import State
+from theme import STATUS, THEME_CSS, chip
 
 TOKEN = secrets.token_hex(16)
+CSS = THEME_CSS
 
-CSS = """
-body{font-family:system-ui,sans-serif;margin:0;color:#1d2433;background:#f6f7f9}
-header{background:#1f4e78;color:#fff;padding:12px 24px;display:flex;gap:24px;align-items:center}
-header a{color:#fff;text-decoration:none;opacity:.85}header a:hover{opacity:1}
-main{max-width:1200px;margin:0 auto;padding:20px 24px}
-h1{font-size:20px;margin:0 16px 0 0}h2{font-size:18px;margin-top:28px}
-.card{background:#fff;border:1px solid #dde1e7;border-radius:8px;padding:16px;margin:12px 0}
-table{border-collapse:collapse;width:100%;font-size:14px;background:#fff}
-th,td{border:1px solid #dde1e7;padding:6px 8px;text-align:left;vertical-align:top}
-th{background:#eef2f7}
-.s-done{color:#1a7f37;font-weight:600}.s-in_progress{color:#9a6700;font-weight:600}
-.s-pending{color:#6b7280}.wait{border-left:4px solid #cf222e}
-textarea,input[type=text]{width:100%;box-sizing:border-box;font:inherit;padding:6px}
-button{background:#1f4e78;color:#fff;border:0;border-radius:6px;padding:6px 14px;cursor:pointer;margin-top:6px}
-button.secondary{background:#6b7280}
-pre,code{background:#f0f2f5;border-radius:4px}pre{padding:10px;overflow:auto}
-.muted{color:#6b7280;font-size:13px}.sev-blocker{color:#cf222e;font-weight:600}.sev-major{color:#9a6700}
-"""
+STAGE_LABEL = {"spec": "Spec", "al": "AL", "vp": "VP", "env_skeleton": "Env frame",
+               "uvm_agents": "Agents", "refmodel": "Ref model", "sequences": "Sequences",
+               "coverage": "Coverage", "sva": "SVA", "env_integrate": "Integrate",
+               "debug": "Debug", "closure": "Closure"}
 
 
 # ---------------------------------------------------------------------------
-# Minimal markdown: headings, tables, lists, code blocks, inline code/bold.
+# Markdown: headings (with anchors + TOC), tables, lists, quotes, code, inline.
 # ---------------------------------------------------------------------------
+SRC_TAG = re.compile(r"\[(src|ans|assumed):\s*([^\]]+)\]")
+
+
 def _inline(text):
     t = html.escape(text)
     t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
     t = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", t)
+    t = re.sub(r"(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])", r"<i>\1</i>", t)
+    t = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", r"<a href='\2'>\1</a>", t)
+    t = SRC_TAG.sub(lambda m: f"<span class='src {m.group(1)[0]}'>{m.group(1)} · {m.group(2)}</span>", t)
+    t = re.sub(r"\bOPEN \((Q\d+)\)", r"<span class='chip red'>open \1</span>", t)
     return t
+
+
+def _cell(text, header=""):
+    """Table cells: AL IDs, V/X status and known status words become chips."""
+    raw = text.strip()
+    h = header.lower()
+    if re.fullmatch(r"[A-Z]{3}-\d{2,3}", raw.strip("`* ")):
+        return f"<span class='id'>{html.escape(raw.strip('`* '))}</span>"
+    if h.startswith(("implemented", "checked")) or raw in ("V", "X", "W", "✓", "✗"):
+        if raw.upper() in ("V", "✓", "YES"):
+            return chip("✓ yes", "green")
+        if raw.upper() in ("X", "✗", "NO"):
+            return chip("✗ not yet", "gray")
+        if raw.upper() == "W":
+            return chip("waived", "violet")
+    if h.startswith("priority") and raw.lower() in ("high", "medium", "low"):
+        return chip(raw, {"high": "red", "medium": "amber", "low": "gray"}[raw.lower()])
+    if h.startswith(("status", "severity", "verdict", "result")) and raw.lower() in STATUS:
+        return chip(raw)
+    return _inline(raw)
+
+
+WIDE_HEADERS = ("attribute", "description", "notes", "scenario", "question", "behaviour",
+                "behavior", "check", "stimulus", "summary", "text", "why", "issue")
+
+
+def _wide(text, header):
+    """Long-text columns get a minimum width so words don't stack one per line."""
+    return len(text.strip()) > 40 or any(w in header.lower() for w in WIDE_HEADERS)
 
 
 def _slug(text, used):
@@ -62,8 +87,10 @@ def _slug(text, used):
     return slug
 
 
-def markdown(md, anchors=False):
+def markdown(md, anchors=False, toc=None):
+    """HTML from markdown. `toc` (a list) collects (level, text, id) for h1-h3."""
     out, lines, i, used = [], md.splitlines(), 0, set()
+    anchors = anchors or toc is not None
     while i < len(lines):
         line = lines[i]
         if line.startswith("```"):
@@ -75,22 +102,29 @@ def markdown(md, anchors=False):
             out.append("<pre>" + html.escape("\n".join(block)) + "</pre>")
         elif re.match(r"#{1,6} ", line):
             level = len(line.split(" ")[0])
-            text = line[level + 1:]
-            ident = f' id="{_slug(text, used)}"' if anchors else ""
+            text = line[level + 1:].strip()
+            slug = _slug(text, used) if anchors else None
+            ident = f' id="{slug}"' if slug else ""
+            if toc is not None and level <= 3:
+                toc.append((level, text, slug))
             out.append(f"<h{level + 1}{ident}>{_inline(text)}</h{level + 1}>")
-        elif line.startswith("|"):
+        elif line.lstrip().startswith("|"):
             rows = []
-            while i < len(lines) and lines[i].startswith("|"):
+            while i < len(lines) and lines[i].lstrip().startswith("|"):
                 cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
                 if not all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
                     rows.append(cells)
                 i += 1
             i -= 1
             if rows:
-                head = "".join(f"<th>{_inline(c)}</th>" for c in rows[0])
-                body = "".join("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in r) + "</tr>"
-                               for r in rows[1:])
-                out.append(f"<table><tr>{head}</tr>{body}</table>")
+                header = rows[0]
+                head = "".join(f"<th>{_inline(c)}</th>" for c in header)
+                body = "".join("<tr>" + "".join(
+                    f"<td{' class=wide' if _wide(c, header[j] if j < len(header) else '') else ''}>"
+                    f"{_cell(c, header[j] if j < len(header) else '')}</td>"
+                    for j, c in enumerate(r)) + "</tr>" for r in rows[1:])
+                out.append(f"<div class='tw'><table><thead><tr>{head}</tr></thead>"
+                           f"<tbody>{body}</tbody></table></div>")
         elif re.match(r"\s*([-*]|\d+\.) ", line):
             items = []
             while i < len(lines) and re.match(r"\s*([-*]|\d+\.) ", lines[i]):
@@ -98,6 +132,15 @@ def markdown(md, anchors=False):
                 i += 1
             i -= 1
             out.append("<ul>" + "".join(f"<li>{_inline(x)}</li>" for x in items) + "</ul>")
+        elif line.startswith(">"):
+            block = []
+            while i < len(lines) and lines[i].startswith(">"):
+                block.append(lines[i].lstrip("> "))
+                i += 1
+            i -= 1
+            out.append("<blockquote>" + "<br>".join(_inline(b) for b in block) + "</blockquote>")
+        elif re.fullmatch(r"\s*(-{3,}|\*{3,})\s*", line):
+            out.append("<hr>")
         elif line.strip():
             out.append(f"<p>{_inline(line)}</p>")
         i += 1
@@ -105,57 +148,168 @@ def markdown(md, anchors=False):
 
 
 # ---------------------------------------------------------------------------
-# Pages
+# Shell
 # ---------------------------------------------------------------------------
-LIVE_NAV = (("/", "Progress"), ("/doc?name=spec", "Spec"), ("/doc?name=al", "AL"), ("/doc?name=vp", "VP"),
-            ("/reviews", "Reviews"), ("/doc?name=spec_questions", "Questions"),
-            ("/doc?name=decisions", "Decisions"), ("/agents", "Agents"), ("/supervision", "Supervisor"),
-            ("/rules", "Rules"), ("/runs", "Agent runs"), ("/site/index.html", "Project site"))
+NAV = [
+    ("Overview", [("/", "Progress"), ("/agents", "Agents")]),
+    ("Documents", [("/doc?name=spec", "Verification spec"), ("/doc?name=al", "Attribute list"),
+                   ("/doc?name=vp", "Verification plan"), ("/doc?name=spec_questions", "Questions"),
+                   ("/doc?name=decisions", "Decisions")]),
+    ("Review", [("/reviews", "Reviews"), ("/supervision", "Supervisor")]),
+    ("Setup", [("/rules", "Rules"), ("/runs", "Agent runs")]),
+]
+LIVE_NAV = tuple(item for _g, items in NAV for item in items)  # kept for callers
 
 
-def page(title, body, nav_items=LIVE_NAV, refresh=None):
-    nav = "".join(f'<a href="{h}">{t}</a>' for h, t in nav_items)
+def _waiting_count(project, state):
+    n = len(state.blockers())
+    open_q = sum(1 for q in state.d["questions"] if q["answer"] is None and not q["blocking"])
+    if state.d.get("rules_confirmed") != project.rules_fingerprint():
+        n += 1
+    return n, open_q
+
+
+def _side(active, project=None, state=None, nav=None, static=False):
+    if project is not None:
+        brand = (f"<div class='brand'><div class='logo'>{html.escape(project.block[:3].upper())}</div>"
+                 f"<div><b>{html.escape(project.block.upper())} verification</b>"
+                 f"<span>{html.escape(project.cfg.get('project_name') or '')}</span></div></div>")
+    else:
+        brand = "<div class='brand'><div class='logo'>VAI</div><div><b>verification_ai</b></div></div>"
+    counts = {}
+    if project is not None and state is not None:
+        n, q = _waiting_count(project, state)
+        counts = {"/": n, "#progress": n, "/doc?name=spec_questions": q, "#questions": q}
+    out = brand
+    for group, items in (nav or NAV):
+        out += f"<div class='navg'>{group}</div>"
+        for href, label in items:
+            on = " class='on'" if href == active else ""
+            n = counts.get(href)
+            badge = f"<span class='n'>{n}</span>" if n else ""
+            out += f"<a href='{href}'{on}><i></i>{html.escape(label)}{badge}</a>"
+    site = "site/index.html" if static else "/site/index.html"
+    out += (f"<div class='navg'>Share</div><a href='{site}'><i></i>Project site</a>"
+            f"<a href='{'site/agents.html' if static else '/site/agents.html'}'><i></i>Live agents page</a>")
+    if static:
+        out += ("<div class='foot'>Read-only page, refreshed automatically. To act from the browser: "
+                "<code>vmanager.py web</code></div>")
+    return f"<nav class='side'>{out}</nav>"
+
+
+def page(title, body, nav_items=None, refresh=None, active=None, project=None, state=None):
     meta = f"<meta http-equiv='refresh' content='{refresh}'>" if refresh else ""
+    if nav_items is not None and nav_items is not LIVE_NAV:
+        nav = [("Sections", list(nav_items))]
+        side = _side(active, project, state, nav, static=True)
+    else:
+        side = _side(active, project, state)
     return (f"<!doctype html><html><head><meta charset='utf-8'>{meta}"
-            f"<title>{html.escape(title)}</title>"
-            f"<style>{CSS}</style></head><body><header><h1>verification_ai</h1>{nav}</header>"
-            f"<main>{body}</main></body></html>")
+            f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body>"
+            f"<div class='shell'>{side}<main class='main'>{body}</main></div></body></html>")
 
 
 def _main(full_page):
-    return full_page.split("<main>", 1)[1].rsplit("</main>", 1)[0]
+    return full_page.split("<main class='main'>", 1)[1].rsplit("</main>", 1)[0]
 
 
-def form(action, fields, button, secondary=False):
+def header(title, sub="", crumb="", right=""):
+    return (f"<div class='ph'><div>{f'<div class=crumb>{crumb}</div>' if crumb else ''}"
+            f"<h1>{html.escape(title)}</h1>{f'<div class=sub>{sub}</div>' if sub else ''}</div>"
+            f"{right}</div>")
+
+
+def empty(title, text):
+    return f"<div class='card'><div class='empty'><b>{html.escape(title)}</b>{text}</div></div>"
+
+
+def form(action, fields, button, secondary=False, danger=False):
     inner = f'<input type="hidden" name="token" value="{TOKEN}">'
     for name, kind, label in fields:
         if kind == "hidden":
             inner += f'<input type="hidden" name="{name}" value="{html.escape(label)}">'
         elif kind == "textarea":
-            inner += f'<label class="muted">{label}</label><textarea name="{name}" rows="3" required></textarea>'
+            inner += (f'<label class="f">{label}</label>'
+                      f'<textarea name="{name}" rows="3" required></textarea>')
         else:
-            inner += f'<label class="muted">{label}</label><input type="text" name="{name}">'
-    cls = ' class="secondary"' if secondary else ""
+            inner += f'<label class="f">{label}</label><input type="text" name="{name}">'
+    cls = ' class="secondary"' if secondary else ' class="danger"' if danger else ""
     return f'<form method="post" action="{action}">{inner}<button{cls}>{button}</button></form>'
 
 
-def progress_page(project, state, static=False):
-    rows = ""
-    for sid in pipeline.STAGE_IDS:
+# ---------------------------------------------------------------------------
+# Progress
+# ---------------------------------------------------------------------------
+def _stepper(state):
+    out = ""
+    for n, sid in enumerate(pipeline.STAGE_IDS, 1):
         st = state.d["stages"].get(sid, {"status": "pending"})
-        detail = f"round {st['round']}" if "round" in st else \
-                 f"iteration {st['iteration']}" if "iteration" in st else ""
-        if sid == "closure" and st.get("coverage") is not None:
-            detail += f" — coverage {st['coverage']}%"
-        gate = state.d["gates"].get(sid) or ""
-        rows += (f"<tr><td>{sid}</td><td class='s-{st['status']}'>{st['status']}</td>"
-                 f"<td>{detail}</td><td>{gate}</td></tr>")
-    body = (f"<p class='muted'>{html.escape(project.root)} — block <b>{project.block}</b> — "
-            f"{state.d['runs']} agent runs — ${state.d['cost_usd']:.2f}</p>"
-            f"<h2>Waiting for you</h2>{waiting(project, state, static)}"
-            f"<h2>Stages</h2><table><tr><th>Stage</th><th>Status</th><th>Detail</th>"
-            f"<th>Gate</th></tr>{rows}</table>")
-    return page("Progress", body)
+        gate = state.d["gates"].get(sid)
+        status = st["status"]
+        cls = status + (" gate" if gate == "pending" else "")
+        mark = "✓" if status == "done" and gate != "pending" else str(n)
+        if st.get("skipped"):
+            detail = "skipped"
+        elif gate == "pending":
+            detail = "sign-off"
+        elif "analysis_round" in st and status != "done":
+            detail = f"round {st['analysis_round']}"
+        elif "round" in st and status != "done":
+            detail = f"review {st['round'] + 1}"
+        elif "iteration" in st and status != "done":
+            detail = f"iter. {st['iteration']}"
+        elif sid == "closure" and st.get("coverage") is not None:
+            detail = f"{st['coverage']}%"
+        else:
+            detail = {"done": "done", "pending": ""}.get(status, status.replace("_", " "))
+        out += (f"<div class='step {cls}'><div class='o'>{mark}</div>"
+                f"<div class='l'>{STAGE_LABEL.get(sid, sid)}</div><div class='d'>{html.escape(detail)}</div></div>")
+    return f"<div class='steps'>{out}</div>"
+
+
+def progress_page(project, state, static=False):
+    stages = [state.d["stages"].get(s, {"status": "pending"}) for s in pipeline.STAGE_IDS]
+    done = sum(1 for s in stages if s["status"] == "done")
+    waits, open_q = _waiting_count(project, state)
+    closure = state.d["stages"].get("closure", {})
+    goal = project.rule("loops").get("coverage_goal_percent", 100)
+    cov = closure.get("coverage")
+    cov_card = (f"<div class='stat'><div class='k'>Functional coverage</div>"
+                + (f"<div class='v'>{cov}%<small> / {goal}%</small></div>"
+                   f"<div class='bar'><b style='width:{min(100, cov)}%'></b><em style='left:{min(100, goal)}%'></em></div>"
+                   if cov is not None else "<div class='v'>—</div><div class='s'>no coverage run yet</div>")
+                + "</div>")
+    active = state.d.get("active")
+    stats = (f"<div class='stats'>"
+             f"<div class='stat'><div class='k'>Stages</div><div class='v'>{done}<small> / {len(stages)}</small></div>"
+             f"<div class='bar'><b style='width:{100 * done // len(stages)}%'></b></div></div>"
+             f"<div class='stat{' alert' if waits else ''}'><div class='k'>Waiting for you</div>"
+             f"<div class='v'>{waits}</div><div class='s'>"
+             + ("sign-offs, blocking questions, escalations" if waits else "nothing blocks the run")
+             + (f" · {open_q} open question(s)" if open_q else "") + "</div></div>"
+             + cov_card
+             + f"<div class='stat'><div class='k'>Spend</div><div class='v'>${state.d['cost_usd']:.2f}</div>"
+               f"<div class='s'>{state.d['runs']} agent runs</div></div></div>")
+    now = ""
+    if active:
+        now = (f"<div class='card warn' style='box-shadow:inset 4px 0 0 #3b82f6'><b>Working now:</b> "
+               f"{html.escape(active['role'])} — <code>{html.escape(active['label'])}</code> since "
+               f"{active['since'][11:]} · <a href='{'site/agents.html' if static else '/agents'}'>see the team</a></div>")
+    banner = (f"<div class='banner'><h1>{html.escape(project.block.upper())} verification</h1>"
+              f"<div class='sub'>{html.escape(project.cfg.get('project_name') or '')} · "
+              f"{html.escape(project.root)}</div><div class='tags'>"
+              f"<span>{len(project.specs())} source document(s)</span>"
+              f"<span>model {html.escape(project.rule('agents_runtime').get('model', ''))}</span>"
+              f"<span>launcher {html.escape(project.rule('eda').get('launcher', ''))}</span>"
+              f"<span>RTL {'hidden' if project.hidden_dirs() else 'visible'}</span></div></div>")
+    body = (banner + stats + now
+            + f"<div class='card'><div class='card-h'><h3>Pipeline</h3>"
+              f"<span class='muted small'>green = done · blue ring = working · red ring = waits for your sign-off</span></div>"
+              f"{_stepper(state)}</div>"
+            + f"<h2 class='sec'>Waiting for you {f'<span class=count>{waits}</span>' if waits else ''}</h2>"
+            + waiting(project, state, static))
+    return page("Progress", body, active="/", project=project, state=state)
 
 
 def waiting(project, state, static=False):
@@ -164,85 +318,109 @@ def waiting(project, state, static=False):
         if state.d.get("rules_confirmed") != project.rules_fingerprint():
             items.insert(0, "rules not confirmed: vmanager.py rules list / rules confirm")
         if not items:
-            return "<p class='muted'>Nothing waits for you.</p>"
-        return "".join(f"<div class='card wait'><pre>{html.escape(b)}</pre></div>" for b in items)
+            return empty("Nothing waits for you", "The run can go on by itself.")
+        return "".join(f"<div class='card alert'><pre style='background:#fff;color:#0f172a;border:0;padding:0;margin:0'>"
+                       f"{html.escape(b)}</pre></div>" for b in items)
     cards = []
     if state.d.get("rules_confirmed") != project.rules_fingerprint():
-        cards.append("<div class='card wait'><b>Rules not confirmed.</b> "
-                     "<a href='/rules'>Review the rules</a> first.</div>")
+        cards.append("<div class='card alert'><div class='card-h'><h3>Rules not confirmed</h3>"
+                     f"{chip('waits for you', 'red')}</div><p class='muted'>The run will not start until you "
+                     "confirm the rules and run conditions.</p><a class='btn' href='/rules'>Review the rules →</a></div>")
     for gate, status in state.d["gates"].items():
         if status == "pending":
             doc = {"spec": "/doc?name=spec", "al": "/doc?name=al",
                    "vp": "/doc?name=vp"}.get(gate, "/reviews")
             cards.append(
-                f"<div class='card wait'><b>Sign-off: {gate}</b> — <a href='{doc}'>read it</a>, "
-                f"<a href='/reviews#{gate}'>see its reviews</a>."
-                + form("/approve", [("gate", "hidden", gate)], "Approve")
+                f"<div class='card alert'><div class='card-h'><h3>Sign-off: {STAGE_LABEL.get(gate, gate)}</h3>"
+                f"{chip('waits for you', 'red')}</div>"
+                f"<p class='muted'>The stage is done and reviewed. <a href='{doc}'>Read it</a> · "
+                f"<a href='/reviews#{gate}'>see its reviews</a></p><div class='actions'>"
+                + form("/approve", [("gate", "hidden", gate)], "✓ Approve")
                 + form("/reject", [("gate", "hidden", gate),
                                    ("comments", "textarea", "What must change (sent to the author)")],
-                       "Reject with comments", secondary=True) + "</div>")
+                       "Reject with comments", secondary=True) + "</div></div>")
     for q in state.d["questions"]:
         if q["answer"] is None:
             cards.append(question_card(q))
     for e in state.d["escalations"]:
         if e["status"] == "open":
             cards.append(
-                f"<div class='card wait'><b>{e['id']} escalation</b> in {e['stage']}: "
-                f"{_inline(e['what'])}<pre>{html.escape(json.dumps(e['details'], indent=2)[:6000])}</pre>"
-                + form("/resolve", [("id", "hidden", e["id"]), ("text", "textarea", "Decision")],
+                f"<div class='card alert'><div class='card-h'><h3>{e['id']} · escalation in "
+                f"{html.escape(e['stage'])}</h3>{chip('escalated', 'red')}</div>"
+                f"<p>{_inline(e['what'])}</p><details><summary>Details</summary>"
+                f"<pre>{html.escape(json.dumps(e['details'], indent=2)[:6000])}</pre></details>"
+                + form("/resolve", [("id", "hidden", e["id"]), ("text", "textarea", "Your decision (sent to the author)")],
                        "Resolve") + "</div>")
     for rc in state.d["rule_changes"]:
         if rc["status"] == "pending":
             cards.append(
-                f"<div class='card wait'><b>{rc['id']} rule change</b> proposed by {rc['from_role']} "
-                f"on <code>{rc['rule_id']}</code>: {_inline(rc['proposed_change'])}<br>"
-                f"<span class='muted'>Reason: {_inline(rc['reason'])}</span><br>"
-                f"Change the rule on the <a href='/rules'>Rules</a> page or CLI if you agree, then:"
+                f"<div class='card warn'><div class='card-h'><h3>{rc['id']} · rule change proposed</h3>"
+                f"{chip(rc['rule_id'], 'violet')}</div>"
+                f"<p>{_inline(rc['proposed_change'])}</p><p class='muted small'>By {rc['from_role']} — "
+                f"{_inline(rc['reason'])}</p><p class='muted small'>If you agree, change the rule "
+                f"(<a href='/rules'>Rules</a> or the CLI), then mark it applied.</p><div class='actions'>"
                 + form("/rule-change", [("id", "hidden", rc["id"]), ("verdict", "hidden", "applied"),
                                         ("note", "text", "Note")], "Mark applied")
                 + form("/rule-change", [("id", "hidden", rc["id"]), ("verdict", "hidden", "rejected"),
                                         ("note", "text", "Why not")], "Reject", secondary=True)
-                + "</div>")
-    return "".join(cards) or "<p class='muted'>Nothing waits for you.</p>"
+                + "</div></div>")
+    return "".join(cards) or empty("Nothing waits for you", "The run can go on by itself.")
 
 
 def question_card(q):
     """A question with its context; options as choices, the recommendation preselected."""
-    tag = q.get("severity") or ("blocking" if q["blocking"] else "open")
-    tag = f"{tag.upper()}{' · waits for you' if q['blocking'] else ''}"
-    head = (f"<div class='card{' wait' if q['blocking'] else ''}'><b>{q['id']}</b> "
-            f"<span class='sev-{'blocker' if q['blocking'] else 'major'}'>{tag}</span> "
-            f"<span class='muted'>from {q['from_role']}"
-            + (f" · {html.escape(q['category'].replace('_', ' '))}" if q.get("category") else "")
-            + f"</span><p style='font-size:15px;margin:8px 0'><b>{_inline(q['question'])}</b></p>")
-    ctx = f"<p class='muted'>Where: {_inline(q.get('where') or q['spec_ref'])}"
+    sev = q.get("severity") or ("blocking" if q["blocking"] else "open")
+    chips = chip(sev, STATUS.get(sev, "red" if q["blocking"] else "amber"))
+    if q.get("category"):
+        chips += " " + chip(q["category"], "slate")
+    if q["blocking"]:
+        chips += " " + chip("waits for you", "red")
+    head = (f"<div class='card{' alert' if q['blocking'] else ' warn'}'><div class='card-h'>"
+            f"<div><span class='id'>{html.escape(q['id'])}</span> <span class='muted small'>from "
+            f"{html.escape(q['from_role'])}</span></div><div>{chips}</div></div>"
+            f"<h3 style='font-size:16.5px;margin:4px 0 8px'>{_inline(q['question'])}</h3>")
+    ctx = "<dl class='kv'>"
+    ctx += f"<dt>Where</dt><dd>{_inline(q.get('where') or q['spec_ref'])}</dd>"
     if q.get("issue"):
-        ctx += f"<br>Gap: {_inline(q['issue'])}"
+        ctx += f"<dt>The gap</dt><dd style='font-family:inherit;font-size:13.5px'>{_inline(q['issue'])}</dd>"
     if q.get("why"):
-        ctx += f"<br>Why it matters: {_inline(q['why'])}"
-    ctx += "</p>"
+        ctx += f"<dt>Why it matters</dt><dd style='font-family:inherit;font-size:13.5px'>{_inline(q['why'])}</dd>"
+    ctx += "</dl>"
     options = q.get("options") or []
     inner = (f'<input type="hidden" name="token" value="{TOKEN}">'
              f'<input type="hidden" name="id" value="{html.escape(q["id"])}">')
+    rec = q.get("recommended", "")
+
+    def matches(o):
+        return rec and (o == rec or rec.startswith(o) or o in rec)
+
     if options:
         for i, o in enumerate(options, 1):
-            rec = q.get("recommended", "")
-            checked = " checked" if rec and (o == rec or rec.startswith(o) or o in rec) else ""
-            star = " <span class='muted'>(recommended)</span>" if checked else ""
-            inner += (f"<label style='display:block;margin:4px 0'><input type='radio' name='choice' "
-                      f"value='{i}'{checked}> {_inline(o)}{star}</label>")
-        if q.get("recommended") and not any(o == q["recommended"] or q["recommended"].startswith(o)
-                                            or o in q["recommended"] for o in options):
-            inner += (f"<label style='display:block;margin:4px 0'><input type='radio' name='choice' "
-                      f"value='recommended' checked> {_inline(q['recommended'])} "
-                      f"<span class='muted'>(recommended)</span></label>")
-        inner += ("<label class='muted'>Or your own answer / extra detail (optional)</label>"
+            checked = " checked" if matches(o) else ""
+            star = chip("recommended", "blue") if checked else ""
+            inner += (f"<label class='opt'><input type='radio' name='choice' value='{i}'{checked}>"
+                      f"<span>{_inline(o)}</span><span class='rec'>{star}</span></label>")
+        if rec and not any(matches(o) for o in options):
+            inner += (f"<label class='opt'><input type='radio' name='choice' value='recommended' checked>"
+                      f"<span>{_inline(rec)}</span><span class='rec'>{chip('recommended', 'blue')}</span></label>")
+        inner += ("<label class='f'>Your own answer, or detail to add (optional)</label>"
                   "<textarea name='text' rows='2'></textarea>")
     else:
         if q.get("assumption"):
-            ctx += f"<p class='muted'>Working assumption: {_inline(q['assumption'])}</p>"
-        inner += "<label class='muted'>Answer</label><textarea name='text' rows='3' required></textarea>"
-    return head + ctx + f'<form method="post" action="/answer">{inner}<button>Answer</button></form></div>'
+            ctx += f"<p class='muted small'>Working assumption meanwhile: {_inline(q['assumption'])}</p>"
+        inner += "<label class='f'>Answer</label><textarea name='text' rows='3' required></textarea>"
+    return head + ctx + f'<form method="post" action="/answer">{inner}<button>Answer {html.escape(q["id"])}</button></form></div>'
+
+
+# ---------------------------------------------------------------------------
+# Documents
+# ---------------------------------------------------------------------------
+DOCS = {"spec": ("Verification spec", "Our closed spec: source documents + your answers. Binding for every agent."),
+        "al": ("Attribute list", "Every behaviour verification must prove, with its implementation and check status."),
+        "vp": ("Verification plan", "How each attribute is proven: stimulus, checker, coverage, test."),
+        "spec_questions": ("Questions", "Holes and ambiguities the agents raised, with your answers."),
+        "spec_answers": ("Answers", "Your answers, binding like the spec."),
+        "decisions": ("Decisions", "Sign-offs, escalation decisions and rule changes.")}
 
 
 def doc_page(project, name):
@@ -251,35 +429,67 @@ def doc_page(project, name):
              "spec_answers": project.path("docs", "spec_answers.md"),
              "decisions": project.path("docs", "decisions.md")}
     path = paths.get(name)
+    title, sub = DOCS.get(name, (name, ""))
+    active = f"/doc?name={name}"
     if not path or not os.path.exists(path):
-        return page(name, f"<p class='muted'>{html.escape(name)} does not exist yet.</p>")
-    with open(path) as f:
-        return page(name, f"<p class='muted'>{html.escape(path)}</p><div class='card'>"
-                          f"{markdown(f.read())}</div>")
+        return page(title, header(title, sub, "Documents")
+                    + empty(f"{title} not written yet", "It appears here as soon as its stage writes it."),
+                    active=active, project=project)
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    toc = []
+    content = markdown(text, toc=toc)
+    toc_html = "".join(f"<a class='l{lvl}' href='#{slug}'>{_inline(t)}</a>" for lvl, t, slug in toc if lvl > 1) \
+        or "".join(f"<a href='#{slug}'>{_inline(t)}</a>" for lvl, t, slug in toc)
+    rows = content.count("<tr>")
+    filt = ("<div class='filter'><input type='text' placeholder='Filter rows… (ID, word, status)' "
+            "oninput=\"var v=this.value.toLowerCase();document.querySelectorAll('.prose tbody tr').forEach("
+            "function(r){r.style.display=r.textContent.toLowerCase().indexOf(v)<0?'none':''})\">"
+            f"<span class='muted small'>{rows} rows</span></div>") if rows > 12 else ""
+    rel = os.path.relpath(path, project.root)
+    body = (header(title, f"{html.escape(sub)} <span class='mono'>{html.escape(rel)}</span>", "Documents")
+            + (f"<div class='doc'><aside class='toc'><b>Contents</b>{toc_html}</aside>"
+               f"<div class='card prose'>{filt}{content}</div></div>"
+               if len(toc) >= 4 else f"<div class='card prose'>{filt}{content}</div>"))
+    return page(title, body, active=active, project=project)
 
 
-def reviews_page(state):
-    body = ""
+# ---------------------------------------------------------------------------
+# Reviews, supervisor, rules, runs
+# ---------------------------------------------------------------------------
+def reviews_page(state, project=None):
+    body = header("Reviews", "Every review round: the reviewers' notes and how the author answered each one.",
+                  "Review")
+    any_ = False
     for sid in pipeline.STAGE_IDS:
         st = state.d["stages"].get(sid, {})
         hist = st.get("history", [])
         if not hist:
             continue
-        body += f"<h2 id='{sid}'>{sid}</h2>"
+        any_ = True
+        body += (f"<h2 class='sec' id='{sid}'>{STAGE_LABEL.get(sid, sid)} "
+                 f"<span class='count'>{len(hist)} round(s)</span> {chip(st.get('status', 'pending'))}</h2>")
         for h in hist:
             resp = {r["id"]: r for r in h.get("responses", [])}
-            rows = ""
+            notes = ""
             for n in h["notes"]:
                 r = resp.get(n["id"], {})
-                rows += (f"<tr><td>{n['id']}</td><td class='sev-{n['severity']}'>{n['severity']}</td>"
-                         f"<td>{_inline(n['location'])}</td><td>{_inline(n['issue'])}<br>"
-                         f"<span class='muted'>{_inline(n['suggestion'])}</span></td>"
-                         f"<td>{_inline(n['spec_ref'])}</td>"
-                         f"<td><b>{r.get('action', '—')}</b> {_inline(r.get('detail', ''))}</td></tr>")
-            body += (f"<div class='card'><b>Round {h['round']}</b><table><tr><th>Note</th><th>Sev</th>"
-                     f"<th>Where</th><th>Issue</th><th>Spec</th><th>Author's answer</th></tr>"
-                     f"{rows}</table></div>")
-    return page("Reviews", body or "<p class='muted'>No review rounds yet.</p>")
+                action = r.get("action")
+                notes += (f"<div class='note'><div class='meta'><span class='id'>{html.escape(n['id'])}</span>"
+                          f"{chip(n['severity'])}</div>"
+                          f"<div><div class='muted small'>{_inline(n['location'])} · {_inline(n['spec_ref'])}</div>"
+                          f"<div class='what'>{_inline(n['issue'])}</div>"
+                          + (f"<div class='sug'>→ {_inline(n['suggestion'])}</div>" if n.get("suggestion") else "")
+                          + "</div><div class='ans'>"
+                          + (f"{chip(action)} {_inline(r.get('detail', ''))}" if action
+                             else "<span class='muted'>no answer</span>") + "</div></div>")
+            label = "Human review" if h["round"] == "human" else f"Round {h['round']}"
+            body += (f"<div class='card tight'><div class='round'>{label}"
+                     f"<span class='muted small' style='font-weight:500'>{len(h['notes'])} note(s)</span></div>"
+                     f"{notes or '<div class=empty>No notes.</div>'}</div>")
+    if not any_:
+        body += empty("No review rounds yet", "They appear here as soon as a reviewer sends notes.")
+    return page("Reviews", body, active="/reviews", project=project, state=state)
 
 
 def _agents_section(project, state):
@@ -287,47 +497,77 @@ def _agents_section(project, state):
     return agents_view.fragment(project, state, limit=60)
 
 
-def supervision_page(state):
+def supervision_page(state, project=None):
     recs = state.d.get("supervision", [])
+    body = header("Supervisor", "What the supervisor checked after each agent run: claims against the sim "
+                  "journal, red flags in the diff, the hidden RTL.", "Review")
     if not recs:
-        return page("Supervisor", "<p class='muted'>The supervisor has found nothing so far.</p>")
-    body = ""
+        return page("Supervisor", body + empty("Nothing found", "Every agent run so far stayed within the rules."),
+                    active="/supervision", project=project, state=state)
     for r in reversed(recs):
         rows = ""
         for f in r["findings"]:
             sev = "dismissed" if "dismissed" in f else f["severity"]
             note = f.get("dismissed") or f.get("reason", "")
-            rows += (f"<tr><td class='sev-{sev}'>{sev}</td><td>{_inline(f['what'])}</td>"
-                     f"<td><pre>{html.escape(f.get('evidence', '')[:1500])}</pre></td>"
-                     f"<td>{f.get('source', '')}</td><td>{_inline(note)}</td></tr>")
-        stop = " — <b class='sev-blocker'>stopped the run</b>" if r["stopped"] else ""
-        body += (f"<div class='card{' wait' if r['stopped'] else ''}'><b>{r['id']}</b> {r['time']} — "
-                 f"{r['role']} <code>{html.escape(r['step'])}</code>{stop}"
-                 f"<p class='muted'>{_inline(r.get('review', ''))}</p><table><tr><th>Severity</th>"
-                 f"<th>What</th><th>Evidence</th><th>Found by</th><th>Supervisor</th></tr>{rows}"
-                 f"</table></div>")
-    return page("Supervisor", body)
+            rows += (f"<div class='note'><div class='meta'>{chip(sev)}<span class='muted small'>"
+                     f"{html.escape(f.get('source', ''))}</span></div>"
+                     f"<div><div class='what'>{_inline(f['what'])}</div>"
+                     + (f"<pre>{html.escape(f.get('evidence', '')[:1500])}</pre>" if f.get("evidence") else "")
+                     + f"</div><div class='ans'>{_inline(note) or '<span class=muted>—</span>'}</div></div>")
+        stop = chip("stopped the run", "red") if r["stopped"] else chip("recorded", "gray")
+        body += (f"<div class='card tight{' alert' if r['stopped'] else ''}'><div class='round'>"
+                 f"<span class='id'>{r['id']}</span> {html.escape(r['role'])} <code>{html.escape(r['step'])}</code>"
+                 f"<span class='muted small' style='font-weight:500'>{r['time']}</span>"
+                 f"<span style='margin-left:auto'>{stop}</span></div>"
+                 + (f"<div style='padding:10px 18px 0' class='muted'>{_inline(r.get('review', ''))}</div>"
+                    if r.get("review") else "")
+                 + f"{rows}</div>")
+    return page("Supervisor", body, active="/supervision", project=project, state=state)
+
+
+def _value(v):
+    if isinstance(v, bool):
+        return chip("yes" if v else "no", "green" if v else "gray")
+    if v is None or v == "" or v == []:
+        return "<span class='muted'>—</span>"
+    if isinstance(v, list):
+        return " ".join(f"<code>{html.escape(str(x))}</code>" for x in v)
+    if isinstance(v, dict):
+        return "<code>" + html.escape(json.dumps(v)) + "</code>"
+    return html.escape(str(v))
 
 
 def rules_page(project, state):
     ok = state.d.get("rules_confirmed") == project.rules_fingerprint()
-    body = (f"<p>Confirmed: <b>{'yes' if ok else 'NO'}</b>. Change rules with "
-            f"<code>vmanager.py rules set/edit/enable/disable</code>; the run asks again after "
-            f"any change.</p>" + ("" if ok else form("/rules-confirm", [], "Confirm these rules")))
+    right = chip("confirmed", "green") if ok else chip("not confirmed", "red")
+    body = header("Rules", "Everything the manager enforces and the agents read. Change with "
+                  "<code>vmanager.py rules set / edit / enable / disable</code>; the next run asks you "
+                  "to confirm only what changed.", "Setup", right)
+    if not ok:
+        body += ("<div class='card alert'><div class='card-h'><h3>Confirm the rules</h3></div>"
+                 "<p class='muted'>The run will not start until you confirm the current rules.</p>"
+                 + form("/rules-confirm", [], "✓ Confirm these rules") + "</div>")
+    cards = ""
     for rid, r in project.cfg["rules"].items():
         settings = {k: v for k, v in r.items() if k not in ("enabled", "kind", "about", "file")}
+        kv = "".join(f"<dt>{html.escape(k)}</dt><dd>{_value(v)}</dd>" for k, v in settings.items())
         text = ""
         if "prompt" in r.get("kind", ""):
-            text = markdown(project.rule_text(rid))
-        body += (f"<div class='card'><b>{rid}</b> — {'ON' if r.get('enabled') else 'off'} — "
-                 f"{_inline(r.get('about', ''))}<pre>{html.escape(json.dumps(settings, indent=2))}"
-                 f"</pre>{text}</div>")
-    return page("Rules", body)
+            text = (f"<details><summary>Text the agents read</summary><div class='prose'>"
+                    f"{markdown(project.rule_text(rid))}</div></details>")
+        cards += (f"<div class='card'><div class='card-h'><h3 class='mono' style='font-size:15px'>{rid}</h3><div>"
+                  f"{chip('on', 'green', True) if r.get('enabled') else chip('off', 'gray', True)} "
+                  f"{chip(r.get('kind', ''), 'slate')}</div></div>"
+                  f"<p class='muted' style='margin:0'>{_inline(r.get('about', ''))}</p>"
+                  + (f"<dl class='kv'>{kv}</dl>" if kv else "") + text + "</div>")
+    body += f"<div class='grid2'>{cards}</div>"
+    return page("Rules", body, active="/rules", project=project, state=state)
 
 
-def runs_page(project):
+def runs_page(project, state=None):
     logdir = project.path(".vai", "logs")
     rows = ""
+    total = 0.0
     if os.path.isdir(logdir):
         for name in sorted(os.listdir(logdir), reverse=True)[:200]:
             try:
@@ -336,12 +576,23 @@ def runs_page(project):
             except (OSError, ValueError):
                 continue
             res = d.get("result", {})
+            cost = float(res.get("total_cost_usd") or 0)
+            total += cost
             summary = (res.get("structured_output") or {}).get("summary", res.get("subtype", ""))
-            rows += (f"<tr><td>{name[:15]}</td><td>{d.get('role')}</td><td>{d.get('label')}</td>"
-                     f"<td>${float(res.get('total_cost_usd') or 0):.3f}</td>"
-                     f"<td>{len(d.get('violations', []))}</td><td>{_inline(str(summary))}</td></tr>")
-    return page("Agent runs", "<table><tr><th>When</th><th>Role</th><th>Step</th><th>Cost</th>"
-                              "<th>Ownership violations</th><th>Summary</th></tr>" + rows + "</table>")
+            v = len(d.get("violations", []))
+            when = f"{name[4:6]}/{name[6:8]} {name[9:11]}:{name[11:13]}" if len(name) > 13 else name
+            ok = not res.get("is_error") and res.get("structured_output") is not None
+            rows += (f"<tr><td class='muted mono'>{when}</td><td><b>{html.escape(str(d.get('role')))}</b></td>"
+                     f"<td><code>{html.escape(str(d.get('label')))}</code></td>"
+                     f"<td>{chip('ok', 'green') if ok else chip('failed', 'red')}</td>"
+                     f"<td class='num'>${cost:.3f}</td>"
+                     f"<td>{chip(f'{v} reverted', 'red') if v else '<span class=muted>—</span>'}</td>"
+                     f"<td>{_inline(str(summary))}</td></tr>")
+    body = header("Agent runs", f"Every agent run, newest first. Total ${total:.2f}.", "Setup")
+    body += ("<div class='tw' style='max-height:none'><table><thead><tr><th>When</th><th>Agent</th><th>Step</th>"
+             "<th>Result</th><th class='num'>Cost</th><th>Ownership</th><th>Summary</th></tr></thead>"
+             f"<tbody>{rows}</tbody></table></div>" if rows else empty("No agent runs yet", "Start with vmanager.py run."))
+    return page("Agent runs", body, active="/runs", project=project, state=state)
 
 
 # ---------------------------------------------------------------------------
@@ -353,27 +604,22 @@ def write_static(project, state):
         return
     sections = [
         ("progress", "Progress", _main(progress_page(project, state, static=True))),
-        ("spec", "Spec", _main(doc_page(project, "spec"))),
-        ("al", "AL", _main(doc_page(project, "al"))),
-        ("vp", "VP", _main(doc_page(project, "vp"))),
-        ("reviews", "Reviews", _main(reviews_page(state))),
+        ("agents", "Agents", header("Agents", "Who works now and what they say to each other.", "Overview")
+         + _agents_section(project, state)),
+        ("spec", "Verification spec", _main(doc_page(project, "spec"))),
+        ("al", "Attribute list", _main(doc_page(project, "al"))),
+        ("vp", "Verification plan", _main(doc_page(project, "vp"))),
         ("questions", "Questions", _main(doc_page(project, "spec_questions"))),
         ("decisions", "Decisions", _main(doc_page(project, "decisions"))),
-        ("agents", "Agents", _agents_section(project, state)),
-        ("supervision", "Supervisor", _main(supervision_page(state))),
-        ("runs", "Agent runs", _main(runs_page(project))),
+        ("reviews", "Reviews", _main(reviews_page(state, project))),
+        ("supervision", "Supervisor", _main(supervision_page(state, project))),
+        ("runs", "Agent runs", _main(runs_page(project, state))),
     ]
-    body = "".join(f"<section id='{sid}'><h2>{title}</h2>{content}</section>"
-                   for sid, title, content in sections)
-    site_link = ("<p><a href='site/index.html'><b>Open the project site</b></a> — spec, AL, VP "
-                 "and coverage per AL ID.</p>" if os.path.exists(project.path("site", "index.html"))
-                 else "")
-    live = site_link + (f"<p class='muted'>Read-only view, refreshed every {cfg.get('refresh_s', 30)} s. "
-            f"To act from the browser: <code>vmanager.py web</code> (or <code>run --web</code>), "
-            f"port {cfg.get('port', 8765)}.</p>")
-    out = page(f"{project.block} verification", live + body,
+    body = "".join(f"<section id='{sid}' style='padding-top:8px;margin-bottom:46px'>{content}</section>"
+                   for sid, _title, content in sections)
+    out = page(f"{project.block} verification", body,
                nav_items=[(f"#{sid}", t) for sid, t, _ in sections],
-               refresh=cfg.get("refresh_s", 30))
+               refresh=cfg.get("refresh_s", 30), active="#progress", project=project, state=state)
     path = project.path(cfg.get("static_file", "vai_dashboard.html"))
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
@@ -428,16 +674,18 @@ def make_handler(project_root, commands):
             elif url.path == "/doc":
                 self._send(doc_page(project, q.get("name", [""])[0]))
             elif url.path == "/reviews":
-                self._send(reviews_page(state))
+                self._send(reviews_page(state, project))
             elif url.path == "/rules":
                 self._send(rules_page(project, state))
             elif url.path == "/runs":
-                self._send(runs_page(project))
+                self._send(runs_page(project, state))
             elif url.path == "/agents":
                 import agents_view
-                self._send(page("Agents", agents_view.fragment(project, state, reload_s=5)))
+                self._send(page("Agents", header("Agents", "Who works now and what they say to each other.", "Overview")
+                                + agents_view.fragment(project, state, reload_s=5),
+                                active="/agents", project=project, state=state))
             elif url.path == "/supervision":
-                self._send(supervision_page(state))
+                self._send(supervision_page(state, project))
             elif url.path.startswith("/site/"):
                 self._static(project, url.path[len("/site/"):] or "index.html")
             else:

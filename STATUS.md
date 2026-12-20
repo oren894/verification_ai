@@ -112,6 +112,17 @@ coverage. Requirements the owner set:
 - Not tested: the analyst's question quality on a real MAS; redaction on real
   xrun logs (the source-echo line before `*E,` is assumed).
 
+## Added: dashboard redesign
+
+- `manager/theme.py`: one design system for the dashboard, the static page and
+  the project site (written to `site/data/vai-theme.css`; `site_author` must
+  link it, `check_site` reports pages that do not). `web.py` presentation
+  rewritten: sidebar with waiting counts, banner, stat cards, pipeline stepper,
+  chips, tables with sticky header and filter, documents with contents,
+  question options as radio choices, rule cards. The agents diagram and its
+  status area are unchanged. Checked with screenshots (progress, spec, AL,
+  reviews, rules, static page).
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

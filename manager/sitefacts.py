@@ -337,6 +337,8 @@ def check_site(project, facts):
                 if re.search(r"""(src|href)\s*=\s*["']https?://""", content) \
                         or re.search(r"""@import\s+url\(\s*["']?https?://""", content):
                     problems.append(f"{n} loads a remote resource (the site must work offline)")
+                if n.endswith(".html") and n != "agents.html" and "vai-theme.css" not in content:
+                    problems.append(f"{n} does not link data/vai-theme.css (the shared design)")
     missing = [a["id"] for a in facts["attributes"] if a["id"] not in text]
     if missing:
         problems.append("AL IDs not shown anywhere on the site: " + ", ".join(missing))
@@ -344,6 +346,7 @@ def check_site(project, facts):
 
 
 FACTS_JS = "site/data/facts.js"
+THEME_CSS_FILE = "site/data/vai-theme.css"
 
 
 def write_facts_js(project, facts=None, state=None):
@@ -357,4 +360,22 @@ def write_facts_js(project, facts=None, state=None):
     with open(tmp, "w", encoding="utf-8") as f:
         f.write("// Written by the manager on every change. Do not edit.\n"
                 f"window.VAI_FACTS = {data};\n")
+    os.replace(tmp, path)
+    write_theme_css(project)
+
+
+def write_theme_css(project):
+    """site/data/vai-theme.css: the dashboard's design system, so the site looks the same."""
+    from theme import THEME_CSS
+    path = project.path(*THEME_CSS_FILE.split("/"))
+    text = "/* Written by the manager: the shared design of the dashboard and the site. Do not edit. */\n" + THEME_CSS
+    try:
+        with open(path, encoding="utf-8") as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
     os.replace(tmp, path)

@@ -23,13 +23,34 @@ you as facts.
   are listed in the facts under `documents.specs`.
 - The documents themselves (spec, AL, VP, reports, spec answers, decisions).
 
-## Output: `site/` (you own everything in it except `site/data/facts.js`)
+## Output: `site/` (you own everything in it except `site/data/`)
 
 A static site that opens straight from disk (`file://`) on a machine with no
 internet:
 
 - no CDN, no web fonts, no remote scripts or images, no `fetch()`; plain
-  HTML, one CSS file, small vanilla JS;
+  HTML, the shared theme below plus at most one CSS file of your own, small
+  vanilla JS;
+- **Look: use the shared design.** `site/data/vai-theme.css` is written by the
+  manager: the same design as the engineer's dashboard and the live agents
+  page. Link it first on every page (`<link rel="stylesheet"
+  href="data/vai-theme.css">`) and build with its classes; your own CSS file
+  only adds what it lacks, and never overrides its colours or fonts.
+  Layout: `.shell` > `nav.side` (`.brand` with `.logo`, `.navg` group titles,
+  links with `<i></i>`, `a.on` for the current page) + `main.main`; page
+  title `.ph` (`.crumb`, `h1`, `.sub`) or a `.banner` (`h1`, `.sub`, `.tags`
+  with `span`s) on the overview. Blocks: `.card` (`.alert`, `.warn`), `.card-h`
+  header row, `.stats` of `.stat` (`.k` label, `.v` value, `.s` note, `.bar`
+  with an inner `<b style="width:NN%">` and optional `<em>` goal mark),
+  `.grid2`. Status: `.chip` + `green / blue / amber / red / gray / violet /
+  slate` (+ `dot`): green = implemented / checked / hit, amber = partial,
+  red = missed / no coverage / not in report, gray = not yet / not run,
+  violet = waived. AL IDs in `<span class="id">`, source tags as `.src.s`
+  (spec), `.src.a` (answer), `.src.o` (open). Tables inside `<div class="tw">`
+  (sticky header); long-text cells `td.wide`. Stage pipeline: `.steps` of
+  `.step` (`done`, `in_progress`, `gate`) each with `.o` (number), `.l`
+  (name), `.d` (detail). Documents: `.doc` = `aside.toc` + `.card.prose`.
+  Empty states: `.empty` with a `<b>` title. Filters: `.filter` with inputs.
 - `site/data/facts.js` is written by the manager on every change and sets
   `window.VAI_FACTS`. **Every status, count and percent on the site is
   rendered from it in the browser**, so the site stays correct between your

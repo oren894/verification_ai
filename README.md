@@ -110,7 +110,12 @@ a coverage page per AL ID, and the questions.
 
 The agent writes the pages; it never decides a status. The manager computes
 every status (`manager/sitefacts.py`) and writes it to `site/data/facts.js`
-on every state change, which the pages render in the browser:
+on every state change, which the pages render in the browser. It also writes
+`site/data/vai-theme.css`, the dashboard's design (`manager/theme.py`); the
+site author builds every page with it, and the manager reports any page that
+does not link it, so the site, the dashboard and the agents page look alike.
+
+Statuses:
 
 - **Implemented**: from the `// AL: GRP-NN` tags in `sv/`, by where they sit
   (coverage, assertion, scoreboard/model, stimulus, test). `partial` = code
@@ -230,6 +235,11 @@ text in `shared/rules/<id>.md` (or a project copy) and its settings:
   the AL/VP with comments, answer questions, resolve escalations, decide rule
   changes, confirm rules. It binds to localhost; open it in your VNC session or
   through an SSH tunnel.
+- One design for all of them (`manager/theme.py`): a dark sidebar with the
+  sections and how many things wait for you, a header banner, stat cards, the
+  stage pipeline as a stepper, status chips, AL IDs and source tags as badges,
+  tables with a sticky header and a row filter, documents with a contents
+  column, and questions with their options as choices.
 - Both are the `dashboard` rule (`static_file`, `refresh_s`, `host`, `port`,
   `serve_during_run`).
 
