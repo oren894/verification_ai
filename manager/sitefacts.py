@@ -232,6 +232,7 @@ def collect(project, state):
                     "author": project.cfg.get("author"), "company": project.cfg.get("company"),
                     "root": project.root},
         "documents": {
+            "verification_spec": _exists(project.derived_spec_file()),
             "specs": project.specs(),
             "al": project.al_file() if os.path.exists(project.al_file()) else None,
             "vp": project.vp_file() if os.path.exists(project.vp_file()) else None,
@@ -250,7 +251,8 @@ def collect(project, state):
         "agents": _agents(project, state),
         "messages": state.d.get("events", [])[-200:],
         "questions": [{k: q.get(k) for k in ("id", "question", "spec_ref", "assumption",
-                                             "blocking", "answer", "from_role")}
+                                             "blocking", "answer", "from_role", "category",
+                                             "severity", "issue", "why", "options", "recommended")}
                       for q in state.d["questions"]],
         "status_legend": {
             "implemented": {"yes": "a coverpoint and other code name the ID",
@@ -297,7 +299,10 @@ def prepare(project, state):
         shutil.rmtree(spec_dir)
     os.makedirs(spec_dir)
     rendered = []
-    for s in project.specs():
+    sources = project.specs()
+    if os.path.exists(project.derived_spec_file()):
+        sources = [project.derived_spec_file()] + sources
+    for s in sources:
         name = os.path.basename(s)
         if s.endswith((".md", ".markdown", ".txt")):
             with open(s, encoding="utf-8", errors="replace") as f:
@@ -305,7 +310,9 @@ def prepare(project, state):
             dest = os.path.join(spec_dir, os.path.splitext(name)[0] + ".html")
             with open(dest, "w", encoding="utf-8") as f:
                 f.write(html_text)
-            rendered.append({"spec": s, "html_fragment": dest})
+            rendered.append({"spec": s, "html_fragment": dest,
+                             "role": "verification spec (ours, binding)"
+                             if s == project.derived_spec_file() else "source document"})
         else:
             rendered.append({"spec": s, "html_fragment": None})
     facts["spec_rendered"] = rendered

@@ -97,8 +97,12 @@ class State:
         out = []
         for q in self.d["questions"]:
             if q["blocking"] and q["answer"] is None:
+                opts = "".join(f"\n        {i}. {o}" for i, o in enumerate(q.get("options") or [], 1))
+                rec = (f"\n        recommended: {q['recommended']}  (answer {q['id']} ok)"
+                       if q.get("recommended") else "")
                 out.append(f"{q['id']} blocking spec question from {q['from_role']}: {q['question']}"
-                           f"\n      answer with: vmanager.py answer {q['id']} \"...\"")
+                           f"{opts}{rec}"
+                           f"\n      answer with: vmanager.py answer {q['id']} \"...\" (or an option number)")
         for rc in self.d["rule_changes"]:
             if rc["status"] == "pending":
                 out.append(f"{rc['id']} rule change proposed by {rc['from_role']} on rule "

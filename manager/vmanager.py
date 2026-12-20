@@ -301,6 +301,13 @@ def cmd_status(project, state, _args):
     open_q = [q for q in state.d["questions"] if q["answer"] is None]
     open_cr = [c for c in state.d["change_requests"] if c["status"] in ("open", "escalated")]
     print(f"\nOpen spec questions: {len(open_q)}  (docs/spec_questions.md)")
+    for q in open_q:
+        print(f"  {q['id']} [{q.get('severity') or ('blocking' if q['blocking'] else 'open')}] "
+              f"{q['question']}")
+        for i, o in enumerate(q.get("options") or [], 1):
+            print(f"       {i}. {o}")
+        if q.get("recommended"):
+            print(f"       recommended: {q['recommended']}   (vmanager.py answer {q['id']} ok)")
     print(f"Open change requests: {len(open_cr)}")
     blockers = state.blockers()
     print("\nWaiting for you:" if blockers else "\nNothing waits for you.")
@@ -345,8 +352,29 @@ def cmd_reject(project, state, args):
     print(f"gate {args.gate} rejected; the author gets your comments on the next `run`")
 
 
+def resolve_answer(q, text, choice=None):
+    """`2` -> option 2; `ok` / `accept` -> the recommendation; anything else is the answer.
+    With a choice and a text, the text is added as detail."""
+    options = q.get("options") or []
+    text = (text or "").strip()
+    picked = None
+    if choice not in (None, ""):
+        picked = options[int(choice) - 1] if str(choice).isdigit() and 0 < int(choice) <= len(options) \
+            else (q.get("recommended") if choice == "recommended" else None)
+    elif text.isdigit() and 0 < int(text) <= len(options):
+        picked, text = options[int(text) - 1], ""
+    elif text.lower() in ("ok", "accept", "yes", "recommended") and q.get("recommended"):
+        picked, text = q["recommended"], ""
+    if picked and text:
+        return f"{picked} — {text}"
+    return picked or text
+
+
 def cmd_answer(project, state, args):
     q = state.find("questions", args.id)
+    args.text = resolve_answer(q, getattr(args, "text", ""), getattr(args, "choice", None))
+    if not args.text:
+        raise SystemExit("empty answer")
     q["answer"] = args.text
     state.add_event("human", q["from_role"], "answer", f"{q['id']}: {args.text}", ref=q["id"])
     state.save()
@@ -452,7 +480,7 @@ def main(argv=None):
     p = sub.add_parser("reject")
     p.add_argument("gate")
     p.add_argument("comments")
-    p = sub.add_parser("answer")
+    p = sub.add_parser("answer", help='answer Qn "text" | answer Qn 2 (option 2) | answer Qn ok (recommended)')
     p.add_argument("id")
     p.add_argument("text")
     p = sub.add_parser("resolve")

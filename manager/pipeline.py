@@ -22,6 +22,7 @@ class Paused(Exception):
 
 # id, author, author task key, reviewers, two-reviewer discussion
 STAGES = [
+    ("spec",          "spec_analyst",       "write_spec", ["spec_reviewer"], False),
     ("al",            "al_author",          "write_al",   ["al_reviewer_1", "al_reviewer_2"], True),
     ("vp",            "vp_author",          "write_vp",   ["vp_reviewer"], False),
     ("env_skeleton",  "environment_author", "skeleton",   ["environment_guide"], False),
@@ -38,6 +39,7 @@ STAGE_IDS = [s[0] for s in STAGES]
 
 # Whose output each stage's author works from (drawn as hand-offs in the agents view).
 STAGE_INPUTS = {
+    "al": ["spec_analyst"],
     "vp": ["al_author"],
     "env_skeleton": ["vp_author"],
     "uvm_agents": ["vp_author", "environment_author"],
@@ -50,6 +52,8 @@ STAGE_INPUTS = {
 }
 
 AUTHOR_TASKS = {
+    "write_spec": "Task `write`: write the verification spec from the source documents and every "
+                  "answer so far (see your role).",
     "write_al": "Write the Attribute List from the specification (see your role).",
     "write_vp": "Write the Verification Plan from the specification and the signed-off AL.",
     "skeleton": "Task `skeleton`: build the environment frame from the VP (see your role).",
@@ -327,6 +331,89 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
 
 
 # ---------------------------------------------------------------------------
+# Spec analysis: find the holes, ask the human, write our own spec
+# ---------------------------------------------------------------------------
+ANALYZE_TASK = (
+    "Task `analyze`, round {rnd}: read the source documents and the answers so far, update the "
+    "verification spec with every answer, and return the gaps that are still open as guiding "
+    "questions (see your role). Do not ask again what is answered or already open.")
+
+
+def spec_stage(project, state):
+    """Rounds of gap analysis and questions, then the spec is reviewed like any artifact.
+
+    Returns False when the stage is skipped (rule off, or an older project already past it).
+    """
+    st = state.stage("spec")
+    rule = project.rule("spec_analysis")
+    if not rule.get("enabled", True) or state.d["stages"].get("al", {}).get("status") == "done":
+        st["status"] = "done"
+        st["skipped"] = True
+        state.save()
+        print("   spec analysis skipped (rule spec_analysis off, or the AL already exists)")
+        return False
+    st["status"] = "in_progress"
+    max_rounds = int(rule.get("max_rounds", 4))
+    blocking = set(rule.get("blocking_severities", ["critical", "major"]))
+    while not st.get("analysis_done"):
+        check_pause(state)  # unanswered blocking questions stop here until you answer
+        rnd = st.get("analysis_round", 0) + 1
+        mine = [q for q in state.d["questions"] if q["from_role"] == "spec_analyst"]
+        payload = {
+            "round": rnd,
+            "max_questions": rule.get("max_questions_per_round", 15),
+            "answered": [{k: q.get(k) for k in ("id", "question", "category", "where", "answer")}
+                         for q in mine if q["answer"] is not None],
+            "still_open": [{k: q.get(k) for k in ("id", "question", "severity", "where")}
+                           for q in mine if q["answer"] is None],
+        }
+        answer = call(project, state, "spec_analyst", ANALYZE_TASK.format(rnd=rnd), "analyze",
+                      payload, label=f"spec:analyze{rnd}")
+        new = 0
+        for g in answer.get("gaps", []):
+            q = state.add_question("spec_analyst", {
+                "question": g["question"], "spec_ref": g["where"], "where": g["where"],
+                "assumption": g["recommended"], "blocking": g["severity"] in blocking,
+                "category": g["category"], "severity": g["severity"], "issue": g["issue"],
+                "why": g["why_it_matters"], "options": g["options"],
+                "recommended": g["recommended"]})
+            _append(project.path("docs", "spec_questions.md"),
+                    f"## {q['id']} ({g['severity']}, {g['category']}) — from spec_analyst\n\n"
+                    f"- Where: {g['where']}\n- Gap: {g['issue']}\n- Why it matters: {g['why_it_matters']}\n"
+                    f"- Question: {g['question']}\n"
+                    + "".join(f"  - Option {i}: {o}\n" for i, o in enumerate(g["options"], 1))
+                    + f"- Recommended: {g['recommended']}\n")
+            state.add_event("spec_analyst", "human", "question",
+                            f"{q['id']} ({g['severity']}): {g['question']}", stage="spec", ref=q["id"])
+            new += 1
+        st["analysis_round"] = rnd
+        st.setdefault("analysis", []).append({"round": rnd, "new_questions": new,
+                                              "summary": answer.get("summary", ""),
+                                              "coverage": answer.get("coverage_of_source", "")})
+        state.save()
+        open_blocking = [q for q in state.d["questions"] if q["from_role"] == "spec_analyst"
+                         and q["answer"] is None and q["blocking"]]
+        if new == 0 and not open_blocking:
+            st["analysis_done"] = True
+        elif rnd >= max_rounds:
+            if open_blocking:
+                escalate(project, state, "spec",
+                         f"{len(open_blocking)} blocking spec question(s) still open after "
+                         f"{max_rounds} analysis rounds", {"open": [q["id"] for q in open_blocking]})
+            st["analysis_done"] = True
+        state.save()
+    # Written and reviewed like any other artifact; the human signs it off at the gate.
+    st["authored"] = True
+    st.setdefault("round", 0)
+    st.setdefault("history", [])
+    state.add_event("spec_analyst", "spec_reviewer", "handoff", "verification spec ready for review",
+                    stage="spec")
+    state.save()
+    review_stage(project, state, "spec", "spec_analyst", "write_spec", ["spec_reviewer"], False)
+    return True
+
+
+# ---------------------------------------------------------------------------
 # Debug and coverage closure
 # ---------------------------------------------------------------------------
 def debug_stage(project, state, stage_id="debug"):
@@ -550,7 +637,10 @@ def run(project, state, only=None, until=None):
             continue
         check_pause(state)
         print(f"== stage {stage_id}", flush=True)
-        if stage_id == "debug":
+        if stage_id == "spec":
+            if not spec_stage(project, state):
+                continue
+        elif stage_id == "debug":
             debug_stage(project, state)
         elif stage_id == "closure":
             closure_stage(project, state)

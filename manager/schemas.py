@@ -135,7 +135,31 @@ SUPERVISE = _obj(dict({
     })),
 }, **COMMON))
 
+GAP = _obj({
+    "category": {"type": "string", "enum": [
+        "undefined_behaviour", "ambiguity", "contradiction", "missing_value", "interface_timing",
+        "reset_and_init", "error_handling", "corner_case", "parameter_range", "concurrency",
+        "performance", "configuration", "observability", "other"]},
+    "severity": {"type": "string", "enum": ["critical", "major", "minor"]},
+    "where": STR,
+    "issue": STR,
+    "why_it_matters": STR,
+    "question": STR,
+    "options": _arr(STR),
+    "recommended": STR,
+})
+
+ANALYZE = _obj(dict({
+    "summary": STR,
+    "status": {"type": "string", "enum": ["done", "blocked"]},
+    "files_written": _arr(STR),
+    "gaps": _arr(GAP),
+    "answers_applied": _arr(_obj({"id": STR, "where_in_spec": STR})),
+    "coverage_of_source": STR,
+}, **COMMON))
+
 BY_KIND = {
+    "analyze": ANALYZE,
     "author": AUTHOR,
     "review": REVIEW,
     "merge": MERGE,

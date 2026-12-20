@@ -44,7 +44,12 @@ navigation, and the time `VAI_FACTS.generated`):
    / waiting for sign-off), totals: attributes, implemented, checked,
    coverage percent against the goal, as clear cards and bars; open blocking
    questions; links to everything.
-2. **`spec.html` — Specification.** Every spec document, from the
+2. **`spec.html` — Specification.** First **our verification spec**
+   (`documents.verification_spec`, when it exists: the binding one, written
+   from the source documents and the engineer's answers): its statements,
+   with each source tag (`[src: …]`, `[ans: Qn]`, `[assumed: Qn, open]`)
+   shown as a small badge linking to the source section or the question; its
+   decisions log and open items stand out. Then the source documents, from the
    pre-rendered fragments, with a table of contents. Next to each spec
    section, the AL IDs whose spec ref points there (link to the AL row). Show
    diagrams inline.
@@ -64,7 +69,9 @@ navigation, and the time `VAI_FACTS.generated`):
    priority; the holes listed first. When no coverage run exists, say so
    plainly ("not run yet"), never show 0% as if measured.
 6. **`questions.html`** — spec questions with their answers and working
-   assumptions, and human decisions.
+   assumptions, and human decisions. The spec analyst's questions carry a
+   category, severity, the gap, why it matters, the options and the
+   recommendation: show them, answered ones with the chosen answer.
 7. **`agents.html`** is written live by the manager (the team diagram, who is
    running, the messages between agents). Do not write or change it: put it
    in every page's navigation as "Agents", and on the overview show the

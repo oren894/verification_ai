@@ -51,6 +51,12 @@ DEFAULT_RULES = {
                            "report -detail -metrics covergroup -out {detail}"
                        ],
                        "coverage_tcl_verified": False},
+    "spec_analysis":  {"enabled": True, "kind": "enforced",
+                       "about": "First stage: the spec_analyst finds the gaps in the source documents, "
+                                "asks you guiding questions (options + a recommendation), and writes "
+                                "our own verification spec, which every later agent builds from.",
+                       "max_rounds": 4, "max_questions_per_round": 15,
+                       "blocking_severities": ["critical", "major"]},
     "run_limits":     {"enabled": True, "kind": "enforced",
                        "about": "What agents may run and how much: set once when the project starts, "
                                 "enforced by vai_sim on every call (a refused call tells the agent why). "
@@ -77,7 +83,7 @@ DEFAULT_RULES = {
                        "max_rounds": 3, "change_request_max_iterations": 10},
     "gates":          {"enabled": True, "kind": "enforced",
                        "about": "Stages that wait for human sign-off when done.",
-                       "stages": ["al", "vp"]},
+                       "stages": ["spec", "al", "vp"]},
     "loops":          {"enabled": True, "kind": "enforced",
                        "about": "Debug and coverage-closure iteration limits and goal.",
                        "max_debug_iterations": 5, "max_closure_iterations": 5,
@@ -174,6 +180,19 @@ class Project:
 
     def specs(self):
         return self.expand(self.cfg["specs"])
+
+    def derived_spec_file(self):
+        return self.path("docs", "spec", f"{self.block}_verification_spec.md")
+
+    def derived_spec_ready(self, state=None):
+        """The verification spec exists and its stage is done (and signed off when gated)."""
+        if not os.path.exists(self.derived_spec_file()):
+            return False
+        if state is None:
+            return True
+        st = state.d["stages"].get("spec", {})
+        gate = state.d["gates"].get("spec")
+        return st.get("status") == "done" and not st.get("skipped") and gate in (None, "approved")
 
     def al_file(self):
         return self.path("docs", "al", f"{self.block}_attribute_list.md")

@@ -1,5 +1,26 @@
 {
   "_comment": "Who does what. 'owns' globs are relative to the project root; {b} is the block prefix. 'inputs' are the documents the manager points the agent at. 'access' write = may edit its own files and compile; read = answers with JSON only.",
+  "spec_analyst": {
+    "prompt": "agents/spec_analyst.md",
+    "access": "write",
+    "inputs": [
+      "specs",
+      "spec_answers"
+    ],
+    "owns": [
+      "docs/spec/**"
+    ]
+  },
+  "spec_reviewer": {
+    "prompt": "agents/spec_reviewer.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "derived_spec"
+    ],
+    "owns": []
+  },
   "al_author": {
     "prompt": "agents/al_author.md",
     "access": "write",

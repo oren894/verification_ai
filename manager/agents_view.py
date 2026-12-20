@@ -20,22 +20,23 @@ import pipeline
 
 # (x, y) of each node on a 1380 x 620 canvas, and the lanes behind them.
 POS = {
-    "human": (690, 60),
-    "al_author": (130, 250), "al_reviewer_1": (70, 400), "al_reviewer_2": (190, 400),
-    "vp_author": (340, 250), "vp_reviewer": (340, 400),
-    "environment_author": (510, 250), "environment_guide": (510, 400),
-    "uvm_agents_author": (630, 250),
-    "refmodel_author": (750, 250), "refmodel_reviewer": (750, 400),
-    "sequences_author": (870, 250), "sequences_reviewer": (870, 400),
-    "coverage_author": (990, 250), "coverage_reviewer": (990, 400),
-    "sva_author": (1110, 250), "sva_reviewer": (1110, 400),
-    "debug_runner": (1280, 325),
-    "supervisor": (520, 555), "manager": (760, 555), "site_author": (1000, 555),
+    "spec_analyst": (90, 250), "spec_reviewer": (90, 400),
+    "human": (860, 60),
+    "al_author": (300, 250), "al_reviewer_1": (240, 400), "al_reviewer_2": (360, 400),
+    "vp_author": (510, 250), "vp_reviewer": (510, 400),
+    "environment_author": (680, 250), "environment_guide": (680, 400),
+    "uvm_agents_author": (800, 250),
+    "refmodel_author": (920, 250), "refmodel_reviewer": (920, 400),
+    "sequences_author": (1040, 250), "sequences_reviewer": (1040, 400),
+    "coverage_author": (1160, 250), "coverage_reviewer": (1160, 400),
+    "sva_author": (1280, 250), "sva_reviewer": (1280, 400),
+    "debug_runner": (1450, 325),
+    "supervisor": (690, 555), "manager": (930, 555), "site_author": (1170, 555),
 }
-LANES = [("AL", 10, 250), ("VP", 265, 150), ("Build", 440, 735), ("Debug & closure", 1200, 170)]
+LANES = [("Spec", 15, 150), ("AL", 180, 250), ("VP", 435, 150), ("Build", 610, 735), ("Debug & closure", 1370, 170)]
 NODE_W, NODE_H = 112, 44
 
-LABEL = {"human": "You", "manager": "Manager", "al_reviewer_1": "AL reviewer 1",
+LABEL = {"spec_analyst": "Spec analyst", "spec_reviewer": "Spec reviewer", "human": "You", "manager": "Manager", "al_reviewer_1": "AL reviewer 1",
          "al_reviewer_2": "AL reviewer 2", "environment_author": "Environment",
          "environment_guide": "Env guide", "uvm_agents_author": "UVM agents",
          "refmodel_author": "Ref model", "refmodel_reviewer": "Ref model rev.",
@@ -234,7 +235,7 @@ def _edge_path(a, b, both):
 def svg(project, state):
     st = statuses(project, state)
     agg = _edges(state.d.get("events", []))
-    parts = ['<svg viewBox="0 0 1380 620" xmlns="http://www.w3.org/2000/svg">',
+    parts = ['<svg viewBox="0 0 1550 620" xmlns="http://www.w3.org/2000/svg">',
              "<defs>"]
     for k, c in list(KIND_COLOR.items()) + [("default", "#64748b")]:
         parts.append(f'<marker id="av-{k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" '

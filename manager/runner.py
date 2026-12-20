@@ -31,8 +31,17 @@ def _tools(project, access):
 def _inputs_section(project, role):
     lines = []
     want = role["inputs"]
+    derived = project.derived_spec_file()
     if "specs" in want:
-        lines.append("- Specification (read all): " + ", ".join(project.specs()))
+        if os.path.exists(derived) and role.get("prompt") != "agents/spec_analyst.md":
+            lines.append(f"- **Verification spec (binding; our closed spec, written from the "
+                         f"source documents and the human's answers)**: {derived}")
+            lines.append("- Source documents (background; where they differ from the "
+                         "verification spec, the verification spec wins): " + ", ".join(project.specs()))
+        else:
+            lines.append("- Specification (read all): " + ", ".join(project.specs()))
+    if "derived_spec" in want and "specs" not in want:
+        lines.append(f"- Verification spec: {derived}")
     answers = project.path("docs", "spec_answers.md")
     if "spec_answers" in want and os.path.exists(answers):
         lines.append(f"- Spec answers (binding): {answers}")

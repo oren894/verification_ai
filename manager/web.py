@@ -107,7 +107,7 @@ def markdown(md, anchors=False):
 # ---------------------------------------------------------------------------
 # Pages
 # ---------------------------------------------------------------------------
-LIVE_NAV = (("/", "Progress"), ("/doc?name=al", "AL"), ("/doc?name=vp", "VP"),
+LIVE_NAV = (("/", "Progress"), ("/doc?name=spec", "Spec"), ("/doc?name=al", "AL"), ("/doc?name=vp", "VP"),
             ("/reviews", "Reviews"), ("/doc?name=spec_questions", "Questions"),
             ("/doc?name=decisions", "Decisions"), ("/agents", "Agents"), ("/supervision", "Supervisor"),
             ("/rules", "Rules"), ("/runs", "Agent runs"), ("/site/index.html", "Project site"))
@@ -172,7 +172,8 @@ def waiting(project, state, static=False):
                      "<a href='/rules'>Review the rules</a> first.</div>")
     for gate, status in state.d["gates"].items():
         if status == "pending":
-            doc = {"al": "/doc?name=al", "vp": "/doc?name=vp"}.get(gate, "/reviews")
+            doc = {"spec": "/doc?name=spec", "al": "/doc?name=al",
+                   "vp": "/doc?name=vp"}.get(gate, "/reviews")
             cards.append(
                 f"<div class='card wait'><b>Sign-off: {gate}</b> — <a href='{doc}'>read it</a>, "
                 f"<a href='/reviews#{gate}'>see its reviews</a>."
@@ -182,13 +183,7 @@ def waiting(project, state, static=False):
                        "Reject with comments", secondary=True) + "</div>")
     for q in state.d["questions"]:
         if q["answer"] is None:
-            tag = "BLOCKING" if q["blocking"] else "open"
-            cards.append(
-                f"<div class='card{' wait' if q['blocking'] else ''}'><b>{q['id']} ({tag})</b> from "
-                f"{q['from_role']}<br>{_inline(q['question'])}<br><span class='muted'>Spec: "
-                f"{_inline(q['spec_ref'])} — working assumption: {_inline(q['assumption'])}</span>"
-                + form("/answer", [("id", "hidden", q["id"]), ("text", "textarea", "Answer")],
-                       "Answer") + "</div>")
+            cards.append(question_card(q))
     for e in state.d["escalations"]:
         if e["status"] == "open":
             cards.append(
@@ -211,8 +206,47 @@ def waiting(project, state, static=False):
     return "".join(cards) or "<p class='muted'>Nothing waits for you.</p>"
 
 
+def question_card(q):
+    """A question with its context; options as choices, the recommendation preselected."""
+    tag = q.get("severity") or ("blocking" if q["blocking"] else "open")
+    tag = f"{tag.upper()}{' · waits for you' if q['blocking'] else ''}"
+    head = (f"<div class='card{' wait' if q['blocking'] else ''}'><b>{q['id']}</b> "
+            f"<span class='sev-{'blocker' if q['blocking'] else 'major'}'>{tag}</span> "
+            f"<span class='muted'>from {q['from_role']}"
+            + (f" · {html.escape(q['category'].replace('_', ' '))}" if q.get("category") else "")
+            + f"</span><p style='font-size:15px;margin:8px 0'><b>{_inline(q['question'])}</b></p>")
+    ctx = f"<p class='muted'>Where: {_inline(q.get('where') or q['spec_ref'])}"
+    if q.get("issue"):
+        ctx += f"<br>Gap: {_inline(q['issue'])}"
+    if q.get("why"):
+        ctx += f"<br>Why it matters: {_inline(q['why'])}"
+    ctx += "</p>"
+    options = q.get("options") or []
+    inner = (f'<input type="hidden" name="token" value="{TOKEN}">'
+             f'<input type="hidden" name="id" value="{html.escape(q["id"])}">')
+    if options:
+        for i, o in enumerate(options, 1):
+            rec = q.get("recommended", "")
+            checked = " checked" if rec and (o == rec or rec.startswith(o) or o in rec) else ""
+            star = " <span class='muted'>(recommended)</span>" if checked else ""
+            inner += (f"<label style='display:block;margin:4px 0'><input type='radio' name='choice' "
+                      f"value='{i}'{checked}> {_inline(o)}{star}</label>")
+        if q.get("recommended") and not any(o == q["recommended"] or q["recommended"].startswith(o)
+                                            or o in q["recommended"] for o in options):
+            inner += (f"<label style='display:block;margin:4px 0'><input type='radio' name='choice' "
+                      f"value='recommended' checked> {_inline(q['recommended'])} "
+                      f"<span class='muted'>(recommended)</span></label>")
+        inner += ("<label class='muted'>Or your own answer / extra detail (optional)</label>"
+                  "<textarea name='text' rows='2'></textarea>")
+    else:
+        if q.get("assumption"):
+            ctx += f"<p class='muted'>Working assumption: {_inline(q['assumption'])}</p>"
+        inner += "<label class='muted'>Answer</label><textarea name='text' rows='3' required></textarea>"
+    return head + ctx + f'<form method="post" action="/answer">{inner}<button>Answer</button></form></div>'
+
+
 def doc_page(project, name):
-    paths = {"al": project.al_file(), "vp": project.vp_file(),
+    paths = {"spec": project.derived_spec_file(), "al": project.al_file(), "vp": project.vp_file(),
              "spec_questions": project.path("docs", "spec_questions.md"),
              "spec_answers": project.path("docs", "spec_answers.md"),
              "decisions": project.path("docs", "decisions.md")}
@@ -319,6 +353,7 @@ def write_static(project, state):
         return
     sections = [
         ("progress", "Progress", _main(progress_page(project, state, static=True))),
+        ("spec", "Spec", _main(doc_page(project, "spec"))),
         ("al", "AL", _main(doc_page(project, "al"))),
         ("vp", "VP", _main(doc_page(project, "vp"))),
         ("reviews", "Reviews", _main(reviews_page(state))),
@@ -417,6 +452,7 @@ def make_handler(project_root, commands):
                 return
             project, state = self._load()
             action = self.path.lstrip("/")
+            fields.setdefault("text", "")
             args = types.SimpleNamespace(**fields)
             if action == "rules-confirm":
                 args = types.SimpleNamespace(action="confirm", args=[])
