@@ -180,6 +180,11 @@ def _side(active, project=None, state=None, nav=None, static=False):
     else:
         brand = "<div class='brand'><div class='logo'>VAI</div><div><b>verification_ai</b></div></div>"
     counts = {}
+    if project is not None and state is None:
+        try:  # every page shows the waiting counts, also pages built without the state
+            state = State(project)
+        except Exception:
+            state = None
     if project is not None and state is not None:
         n, q = _waiting_count(project, state)
         counts = {"/": n, "#progress": n, "/doc?name=spec_questions": q, "#questions": q}
@@ -728,7 +733,7 @@ def make_handler(project_root, commands, gate=None):
             full = os.path.realpath(os.path.join(base, urllib.parse.unquote(rel)))
             if not full.startswith(base + os.sep) or not os.path.isfile(full):
                 self._send(page("Not found", "<p>The site has no such page yet: "
-                                "<code>vmanager.py site</code> builds it.</p>"), 404)
+                                "<code>vmanager.py site</code> builds it.</p>", project=project), 404)
                 return
             types_ = {".html": "text/html; charset=utf-8", ".css": "text/css",
                       ".js": "application/javascript", ".svg": "image/svg+xml",
@@ -770,7 +775,7 @@ def make_handler(project_root, commands, gate=None):
             elif url.path.startswith("/site/"):
                 self._static(project, url.path[len("/site/"):] or "index.html")
             else:
-                self._send(page("Not found", "<p>Not found.</p>"), 404)
+                self._send(page("Not found", "<p>Not found.</p>", project=project, state=state), 404)
 
         def do_POST(self):
             length = min(int(self.headers.get("Content-Length", 0) or 0), 1 << 20)
