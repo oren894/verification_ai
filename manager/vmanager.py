@@ -259,7 +259,7 @@ def cmd_init(args):
     with open(path, "w") as f:
         json.dump(cfg, f, indent=2)
         f.write("\n")
-    for d in ("docs", "sv", "runspace", "reports", ".vai"):
+    for d in ("docs", "sv", "runspace", "reports", ".vai", "rtl"):
         os.makedirs(os.path.join(root, d), exist_ok=True)
     print(f"created {path}")
     project = Project(root)

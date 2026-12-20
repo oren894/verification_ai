@@ -136,12 +136,67 @@ def run_jobs(project, runspace, jobs):
 # ---------------------------------------------------------------------------
 # Log summary
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Hidden RTL: tool logs must not show RTL source lines to the agents
+# ---------------------------------------------------------------------------
+TOOL_LINE = re.compile(r"^\s*(xrun|xmvlog|xmelab|xmsim|xmvhdl|ncvlog|ncelab|ncsim|imc|irun)\b|\*[EWFN],|^\s*\|")
+DIAG = re.compile(r"\*[EWFN],")
+
+
+def redact_text(text, hidden, root):
+    """Keep messages, file names and line numbers; drop RTL source lines the tools echo."""
+    if not hidden:
+        return text, 0
+    names = sorted(set(hidden + [os.path.relpath(h, root) for h in hidden]), key=len, reverse=True)
+    lines = text.splitlines()
+    drop = set()
+    for i, line in enumerate(lines):
+        if not any(n in line for n in names):
+            continue
+        if DIAG.search(line):
+            # The tool echoes the offending source line (and a caret line) just before.
+            for j in (i - 1, i - 2):
+                if j >= 0 and not DIAG.search(lines[j]) and not TOOL_LINE.match(lines[j]) \
+                        and lines[j].strip():
+                    drop.add(j)
+    out, n = [], 0
+    for i, line in enumerate(lines):
+        if i in drop:
+            out.append("    [RTL source line hidden]")
+            n += 1
+            continue
+        for name in names:
+            line = line.replace(name, "<hidden RTL>")
+        out.append(line)
+    return "\n".join(out) + ("\n" if text.endswith("\n") else ""), n
+
+
+def redact_log(project, path):
+    """Keep the raw log where only the human can read it; leave a redacted copy in place."""
+    rule = project.rule("rtl_blind")
+    hidden = project.hidden_dirs()
+    if not hidden or not rule.get("redact_logs", True) or not os.path.exists(path):
+        return
+    with open(path, errors="replace") as f:
+        text = f.read()
+    red, _n = redact_text(text, hidden, project.root)
+    if red == text:
+        return
+    raw_dir = project.raw_log_dir()
+    os.makedirs(raw_dir, exist_ok=True)
+    with open(os.path.join(raw_dir, os.path.basename(path)), "w") as f:
+        f.write(text)
+    with open(path, "w") as f:
+        f.write(red)
+
+
 def summarise(project, job, need_pass_pattern):
     eda = project.rule("eda")
     res = {"name": job.name, "log": job.log, "result": "fail", "errors": [], "tail": ""}
     if not os.path.exists(job.log):
         res["errors"] = [f"no log produced. launcher said: {job.launch_out.strip()[-500:]}"]
         return res
+    redact_log(project, job.log)
     with open(job.log, errors="replace") as f:
         text = f.read()
     lines = text.splitlines()
@@ -364,6 +419,8 @@ def coverage(project, runspace, stamp):
     job = Job("coverage", ["-exec", tcl, "-batch", "-logfile", log], log)
     run_jobs(project, runspace, [job])
     eda["simulator"] = saved
+    for p in (log, rep, detail):
+        redact_log(project, p)
     if os.path.exists(rep):
         for key, path in (("summary", rep), ("detail", detail)):
             if os.path.exists(path):

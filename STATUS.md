@@ -96,6 +96,22 @@ coverage. Requirements the owner set:
   confirm, answers, approve), questions and answers, gate, supervisor stop,
   escalation; screenshot checked. Some long arrows (to "You") cross boxes.
 
+## Added: spec stage and hidden RTL
+
+- Stage `spec` before the AL: `spec_analyst` (gap analysis → guiding
+  questions with options and a recommendation → `docs/spec/<b>_verification_spec.md`
+  with a source tag per statement), `spec_reviewer`, gate `spec`. Later agents
+  get it as the binding spec. Projects already past the AL skip it.
+  Tested with the stub: question pause, answer by option number, second round,
+  review, gate, AL author's inputs; dashboard radio answer.
+- `rtl_blind`: deny rules for the RTL folder(s) and the raw-log store; content-
+  printing shell commands removed; logs redacted by vai_sim; supervisor
+  checks `permission_denials` and copied RTL lines. **Checked with the real
+  `claude` CLI** (haiku): Read, `ls rtl`, Glob denied; Grep from the root skips
+  the folder; denials reported in the JSON.
+- Not tested: the analyst's question quality on a real MAS; redaction on real
+  xrun logs (the source-echo line before `*E,` is assumed).
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

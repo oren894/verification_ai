@@ -19,7 +19,7 @@ VAI_HOME = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_NAME = "vai.json"
 
 # Rules whose text goes into every agent's system prompt, in this order.
-PROMPT_RULES = ["inputs", "ownership", "spec_questions", "eda", "traceability",
+PROMPT_RULES = ["inputs", "ownership", "rtl_blind", "spec_questions", "eda", "traceability",
                 "conventions", "answer"]
 
 DEFAULT_RULES = {
@@ -27,6 +27,11 @@ DEFAULT_RULES = {
                        "about": "The spec is the only source of truth; spec answers are binding."},
     "ownership":      {"enabled": True, "kind": "prompt+enforced", "file": None,
                        "about": "Only a file's owning role may change it; others send change requests. Enforced by snapshot/revert."},
+    "rtl_blind":      {"enabled": True, "kind": "prompt+enforced", "file": None,
+                       "about": "The RTL folder(s) are hidden from every agent (no read, search, list or "
+                                "shell); tool logs are redacted of RTL source lines; the supervisor "
+                                "flags read attempts and RTL lines copied into the environment.",
+                       "paths": ["rtl"], "redact_logs": True, "copy_check_min_chars": 30},
     "spec_questions": {"enabled": True, "kind": "prompt", "file": None,
                        "about": "Never guess silently; raise questions, blocking ones pause the run."},
     "eda":            {"enabled": True, "kind": "prompt+enforced", "file": None,
@@ -181,6 +186,19 @@ class Project:
     def specs(self):
         return self.expand(self.cfg["specs"])
 
+    def hidden_dirs(self):
+        """Absolute paths no agent may see (rule rtl_blind), plus the raw-log store."""
+        if not self.rule_on("rtl_blind"):
+            return []
+        out = []
+        for p in self.rule("rtl_blind").get("paths", []):
+            full = p if os.path.isabs(p) else self.path(p)
+            out.append(os.path.normpath(full))
+        return out
+
+    def raw_log_dir(self):
+        return self.path(".vai", "hidden", "logs")
+
     def derived_spec_file(self):
         return self.path("docs", "spec", f"{self.block}_verification_spec.md")
 
@@ -244,6 +262,7 @@ class Project:
             "launcher_note": note,
             "conventions_file": self.conventions_file(),
             "reference_envs": ", ".join(self.cfg.get("reference_envs", [])) or "none listed",
+            "rtl_paths": ", ".join(f"`{p}`" for p in self.hidden_dirs()) or "none",
         }
 
     def prompt_rules(self):

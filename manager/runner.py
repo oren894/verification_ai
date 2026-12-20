@@ -20,12 +20,33 @@ class AgentError(Exception):
     pass
 
 
+# Shell commands that print file contents: not allowed while the RTL is hidden.
+SHELL_SHOWS_CONTENT = {"Bash(diff *)", "Bash(git diff*)", "Bash(git log*)"}
+
+
 def _tools(project, access):
     sim = f"Bash(python3 {os.path.join(VAI_HOME, 'manager', 'vai_sim.py')} *)"
+    shell = [c for c in SHELL_READONLY
+             if not (project.hidden_dirs() and c in SHELL_SHOWS_CONTENT)]
     if access == "read":
         return READ_TOOLS, READ_TOOLS + ["Bash(ls *)"], "default"
     builtin = READ_TOOLS + ["Edit", "Write", "Bash"]
-    return builtin, READ_TOOLS + ["Edit", "Write", sim] + SHELL_READONLY, "acceptEdits"
+    return builtin, READ_TOOLS + ["Edit", "Write", sim] + shell, "acceptEdits"
+
+
+def hidden_deny_rules(project):
+    """Permission rules that make the hidden folders invisible to every tool."""
+    rules = []
+    hidden = project.hidden_dirs()
+    if hidden:
+        hidden = hidden + [project.raw_log_dir()]
+    for d in hidden:
+        rel = os.path.relpath(d, project.root).replace(os.sep, "/")
+        rules += [f"Read(/{d}/**)", f"Read(/{d})", f"Edit(/{d}/**)", f"Write(/{d}/**)",
+                  f"Bash(*{d}*)"]
+        if not rel.startswith(".."):
+            rules += [f"Read({rel}/**)", f"Bash(*{rel}/*)", f"Bash(*{rel})"]
+    return rules
 
 
 def _inputs_section(project, role):
@@ -119,7 +140,9 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
     extra_dirs = [VAI_HOME] + list(project.cfg.get("reference_envs", []))
     extra_dirs += [d for d in project.ip_dirs() if not d.startswith(project.root)]
     extra_dirs += [os.path.dirname(s) for s in project.specs() if not s.startswith(project.root)]
-    extra_dirs = sorted(set(d for d in extra_dirs if os.path.isdir(d)))
+    hidden = project.hidden_dirs()
+    extra_dirs = sorted(set(d for d in extra_dirs if os.path.isdir(d)
+                            and not any(d == h or d.startswith(h + os.sep) for h in hidden)))
     deny = []
     for d in extra_dirs:
         deny += [f"Edit(/{d}/**)", f"Write(/{d}/**)"]
@@ -128,6 +151,7 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
         deny += [f"Edit(/{d}/**)", f"Write(/{d}/**)"]
     agents_page = project.path("site", "agents.html")
     deny += [f"Edit(/{agents_page})", f"Write(/{agents_page})"]
+    deny += hidden_deny_rules(project)
     # vai_sim waits for grid jobs: let its Bash call last as long as a job may.
     job_ms = str(int(project.rule("eda").get("job_timeout_s", 7200)) * 1000 + 600000)
     settings = {"permissions": {"deny": deny},
@@ -211,7 +235,7 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
 
         if not violations:
             _supervise(project, state, role_name, label or kind, kind, answer, attempt,
-                       before, allowed_changes, violations, t0)
+                       before, allowed_changes, violations, t0, out.get("permission_denials"))
             return answer
         print(f"     ownership: reverted {len(violations)} change(s) outside {role_name}'s files",
               flush=True)
@@ -219,7 +243,7 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
             answer.setdefault("summary", "")
             answer["summary"] += f" [manager: reverted out-of-ownership changes {violations}]"
             _supervise(project, state, role_name, label or kind, kind, answer, attempt,
-                       before, allowed_changes, violations, t0)
+                       before, allowed_changes, violations, t0, out.get("permission_denials"))
             return answer
         prompt = (prompt + "\n\n# Ownership violation in your previous attempt\n\n"
                   "These changes were outside your files and were reverted: "
@@ -230,7 +254,7 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
 
 
 def _supervise(project, state, role_name, label, kind, answer, attempt, before,
-               changes, violations, t0):
+               changes, violations, t0, denials=None):
     """Hand the run to the supervisor (never for the supervisor's own runs)."""
     if role_name == "supervisor" or not project.rule_on("supervisor"):
         return
@@ -239,7 +263,8 @@ def _supervise(project, state, role_name, label, kind, answer, attempt, before,
     run = {"role": role_name, "label": label, "kind": kind, "answer": answer,
            "attempt": attempt, "changes": changes, "violations": violations,
            "sim_calls": supervisor.sim_calls(project, t0, time.time()),
-           "before": before, "after": after, "diff": diff, "added": added, "removed": removed}
+           "before": before, "after": after, "diff": diff, "added": added, "removed": removed,
+           "denials": denials or []}
     supervisor.supervise(project, state, run, run_agent)
 
 

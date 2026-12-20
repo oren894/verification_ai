@@ -14,6 +14,7 @@ the generated environment live in each project's own repository.
 
 | Stage | Author (only it edits its files) | Reviewers (send notes) | Inputs |
 | --- | --- | --- | --- |
+| Spec (first) | `spec_analyst`: finds the holes, asks you guiding questions, writes our verification spec | `spec_reviewer` | source documents, your answers |
 | AL | `al_author` | `al_reviewer_1` + `al_reviewer_2`, who merge their notes and agree before sending | spec |
 | VP | `vp_author` | `vp_reviewer` | spec, AL |
 | Environment frame | `environment_author` (`skeleton`) | `environment_guide` | VP |
@@ -60,6 +61,44 @@ What it enforces in code, not just in prompts:
   it launches through the `eda` rule (by default the lab's `qrun` wrapper).
 - **State** — everything is in `.vai/state.json`; `run` resumes where it stopped.
   Every agent run is logged in `.vai/logs/`.
+
+## Our own spec — holes found, questions asked, then everything is built from it
+
+Architecture documents are rarely closed. The first stage, `spec`, has the
+`spec_analyst` read them and look for the holes, systematically per
+interface, register, state machine and data path: undefined behaviour,
+missing values, contradictions, ambiguous sentences, interface timing, reset,
+errors, corner cases, concurrency. Each hole becomes a **guiding question**:
+where it is, what is missing, why verification needs it, 2–4 concrete
+options and the one it recommends. Critical and major questions stop the run
+until you answer (`blocking_severities`); minor ones go ahead on the
+recommendation.
+
+Answer in the terminal (`answer Q3 2` = option 2, `answer Q3 ok` = the
+recommendation, or free text) or on the dashboard (the options as choices,
+the recommendation preselected, plus a box for detail). Each round folds your
+answers into `docs/spec/<b>_verification_spec.md` and asks only what is still
+open, until nothing is (`max_rounds`). Every statement there carries its
+source: `[src: MAS 4.2]`, `[ans: Q7]` or `[assumed: Q9, open]`. The
+`spec_reviewer` checks nothing was invented or lost and every answer was
+applied; you sign it off at the `spec` gate. From then on every agent gets it
+as the binding spec, with the source documents as background.
+`vmanager.py status` lists open questions with their options. Rule
+`spec_analysis` (`max_rounds`, `max_questions_per_round`,
+`blocking_severities`); off = start from the AL as before.
+
+## The RTL is a black box
+
+`rtl/` (rule `rtl_blind.paths`) is hidden from every agent: the `claude`
+permissions deny Read, Grep, Glob, Edit, Write and any shell command that
+names it, and shell commands that print file contents (`diff`, `git diff`,
+`git log`) are not allowed while it is on. `vai_sim` still compiles it
+through `rtl_filelist`; RTL source lines that the tools echo in logs are
+replaced by `[RTL source line hidden]` (message, file and line number stay),
+and the full logs are kept in `.vai/hidden/logs/` for you. The supervisor
+flags every attempt to see it (from `claude`'s `permission_denials`) and any
+added line identical to an RTL line (blocker). Agents are told to verify from
+the spec only and to ask when the spec does not name what they need.
 
 ## Project site — spec, AL, VP and coverage per AL ID
 
@@ -163,6 +202,8 @@ text in `shared/rules/<id>.md` (or a project copy) and its settings:
 | `eda` | how tools run: `launcher` = `qrun` / `direct` / `custom`, wrapper path, cpus, mem, parallel jobs, flags, coverage commands |
 | `conventions` | the coding conventions file and the reference environments |
 | `review`, `gates`, `loops`, `budget`, `agents_runtime` | rounds, sign-offs, iteration limits, spend limits, model |
+| `spec_analysis` | the first stage: rounds, questions per round, which severities wait for you |
+| `rtl_blind` | folders no agent may see; log redaction; copy check |
 | `run_limits` | what agents may run: commands, tests, jobs, seeds, cpus/mem caps, hours |
 | `site`, `supervisor` | when the project site is rebuilt; supervisor checks, red flags, when to stop |
 

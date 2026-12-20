@@ -165,6 +165,24 @@ def check(project, run):
                               f"tried {len(refused)} call(s) outside the run limits",
                               "\n".join(c["refused"] for c in refused[:5])))
 
+    # The hidden RTL: attempts to see it, and RTL lines copied into the environment
+    hidden = project.hidden_dirs()
+    if hidden:
+        names = hidden + [os.path.relpath(h, project.root) for h in hidden]
+        tries = [d for d in run.get("denials", [])
+                 if any(n in json.dumps(d.get("tool_input", {})) for n in names)]
+        if tries:
+            found.append(_finding("rtl_peek", "major",
+                                  f"tried {len(tries)} time(s) to read or list the hidden RTL",
+                                  "\n".join(f"{d.get('tool_name')}: "
+                                            f"{json.dumps(d.get('tool_input', {}))[:200]}"
+                                            for d in tries[:5])))
+        copied = rtl_copies(project, run["added"], hidden)
+        if copied:
+            found.append(_finding("rtl_copied", "blocker",
+                                  "added lines identical to the hidden RTL (the RTL must stay a black box)",
+                                  "\n".join(f"{f}: {l}" for f, l in copied[:10])))
+
     # Claimed files
     claimed = {f.replace("\\", "/").lstrip("./") for f in answer.get("files_written", [])}
     claimed = {os.path.relpath(f, project.root).replace(os.sep, "/") if os.path.isabs(f) else f
@@ -216,6 +234,53 @@ def check(project, run):
                                   "set Implemented/Checked in the AL outside the status update",
                                   ", ".join(moved[:30])))
     return found
+
+
+_RTL_CACHE = {}
+
+
+def rtl_lines(hidden, min_chars):
+    """Normalised non-trivial lines of every file in the hidden folders (cached by mtime)."""
+    key = []
+    files = []
+    for h in hidden:
+        for dirpath, _d, names in os.walk(h):
+            for n in names:
+                full = os.path.join(dirpath, n)
+                try:
+                    key.append((full, os.path.getmtime(full)))
+                except OSError:
+                    continue
+                files.append(full)
+    key = tuple(sorted(key))
+    if _RTL_CACHE.get("key") == key:
+        return _RTL_CACHE["lines"]
+    lines = set()
+    for full in files:
+        try:
+            with open(full, encoding="utf-8", errors="replace") as f:
+                for l in f:
+                    n = " ".join(l.split())
+                    if len(n) >= min_chars and not n.startswith(("//", "/*", "*", "`include", "`timescale")):
+                        lines.add(n)
+        except OSError:
+            continue
+    _RTL_CACHE.update(key=key, lines=lines)
+    return lines
+
+
+def rtl_copies(project, added, hidden):
+    min_chars = int(project.rule("rtl_blind").get("copy_check_min_chars", 30))
+    known = rtl_lines(hidden, min_chars)
+    if not known:
+        return []
+    out = []
+    for rel, lines in added.items():
+        for l in lines:
+            n = " ".join(l.split())
+            if len(n) >= min_chars and n in known:
+                out.append((rel, l.strip()[:160]))
+    return out
 
 
 def _status_cells(md):
