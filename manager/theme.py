@@ -137,9 +137,9 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .filter input{max-width:340px}
 
 /* forms */
-input[type=text],textarea{width:100%;font:inherit;padding:9px 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;
+input[type=text],input[type=password],textarea{width:100%;font:inherit;padding:9px 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;
  transition:border-color .15s,box-shadow .15s}
-input[type=text]:focus,textarea:focus{outline:0;border-color:#60a5fa;box-shadow:0 0 0 4px rgba(59,130,246,.15)}
+input[type=text]:focus,input[type=password]:focus,textarea:focus{outline:0;border-color:#60a5fa;box-shadow:0 0 0 4px rgba(59,130,246,.15)}
 label.f{display:block;font-size:12.5px;color:var(--muted);font-weight:600;margin:10px 0 4px}
 .btn,button{display:inline-flex;align-items:center;gap:6px;font:600 13.5px/1 inherit;font-family:inherit;padding:10px 16px;border-radius:10px;
  border:1px solid transparent;cursor:pointer;background:linear-gradient(180deg,#3b82f6,#2563eb);color:#fff;

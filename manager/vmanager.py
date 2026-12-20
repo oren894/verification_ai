@@ -486,9 +486,12 @@ def main(argv=None):
     p = sub.add_parser("resolve")
     p.add_argument("id")
     p.add_argument("text")
-    p = sub.add_parser("web")
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8765)
+    p = sub.add_parser("web", help="serve the dashboard; --share: on the internal network (VPN), password required")
+    p.add_argument("--host", default=None, help="address to bind (default: the dashboard rule)")
+    p.add_argument("--port", type=int, default=None)
+    p.add_argument("--share", action="store_true",
+                   help="serve on this machine's network address: internal network clients only, with a password")
+    sub.add_parser("web-password", help="set the shared dashboard's password (stored as a hash in ~/.vai_web_password)")
     p = sub.add_parser("site")
     p.add_argument("--facts-only", action="store_true",
                    help="only refresh the status data, no agent run")
@@ -503,20 +506,22 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.cmd == "init":
         return cmd_init(args)
+    if args.cmd == "web-password":
+        import webauth
+        return 0 if webauth.ask_password() else 1
     project = Project(args.project)
     state = State(project)
     commands = {"rules": cmd_rules, "approve": cmd_approve, "reject": cmd_reject,
                 "answer": cmd_answer, "resolve": cmd_resolve, "rule-change": cmd_rule_change}
     if args.cmd == "web":
         import web
-        web.serve(project.root, args.host, args.port, commands)
+        web.serve(project.root, commands, host=args.host, port=args.port, share=args.share or None)
         return 0
     if args.cmd == "run":
         dash = project.rule("dashboard")
         if args.web or dash.get("serve_during_run"):
             import web
-            web.serve(project.root, dash.get("host", "127.0.0.1"), dash.get("port", 8765),
-                      commands, background=True)
+            web.serve(project.root, commands, background=True)
         print(f"progress page: {project.path(dash.get('static_file', 'vai_dashboard.html'))}")
     handler = {"rules": cmd_rules, "run": cmd_run, "status": cmd_status,
                "approve": cmd_approve, "reject": cmd_reject, "answer": cmd_answer,

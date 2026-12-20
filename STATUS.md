@@ -123,6 +123,18 @@ coverage. Requirements the owner set:
   status area are unchanged. Checked with screenshots (progress, spec, AL,
   reviews, rules, static page).
 
+## Added: VPN-only link
+
+- `vmanager.py web --share` (`manager/webauth.py`): binds the network address,
+  answers only clients in `allowed_networks` (private ranges by default),
+  password sign-in (PBKDF2 hash in `~/.vai_web_password`), HttpOnly SameSite
+  session cookie, lockout after failed logins, safe `next` redirects, optional
+  TLS, Sign out link. `vmanager.py web-password` sets the password.
+  Tested here: refuses to start without a password; no cookie → login (pages,
+  `/site/`) or 401 (actions); wrong / right password; logout; lockout (429);
+  open-redirect attempt; a client outside the networks gets 403; local mode
+  unchanged. Not tested: on the lab machine through the real VPN, and TLS.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

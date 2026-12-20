@@ -235,6 +235,24 @@ text in `shared/rules/<id>.md` (or a project copy) and its settings:
   the AL/VP with comments, answer questions, resolve escalations, decide rule
   changes, confirm rules. It binds to localhost; open it in your VNC session or
   through an SSH tunnel.
+- **Link for the VPN — `vmanager.py web --share`**: serves the dashboard (and
+  the project site under `/site/`) on the machine's network address and prints
+  the link, e.g. `http://<lab-machine>:8765/`. It opens only from the internal
+  network, so on a laptop only while connected to the VPN, and asks for a
+  password:
+  - clients outside `allowed_networks` (default: the private ranges 10/8,
+    172.16/12, 192.168/16) get 403, so even if the port were exposed, it would
+    not answer the internet;
+  - every page needs a sign-in; set the password once with
+    `vmanager.py web-password` (only a salted hash is kept, in
+    `~/.vai_web_password`, mode 600). Without one, `--share` refuses to start
+    (or asks for it on a terminal). Sessions last `session_hours`; after
+    `max_failed_logins` wrong passwords an address waits `lockout_minutes`;
+  - any address other than localhost gets the same protection, `--share` or not;
+  - plain http by default: the VPN encrypts the way in, but traffic inside the
+    lab network is not. Give `tls_cert` / `tls_key` for https;
+  - `rules set dashboard share=true` shares it on every `run --web` too;
+    `allowed_networks` can narrow it to the VPN pool only.
 - One design for all of them (`manager/theme.py`): a dark sidebar with the
   sections and how many things wait for you, a header banner, stat cards, the
   stage pipeline as a stepper, status chips, AL IDs and source tags as badges,

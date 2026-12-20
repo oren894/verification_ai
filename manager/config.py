@@ -98,9 +98,16 @@ DEFAULT_RULES = {
                        "usd_total": None, "usd_per_run": None},
     "dashboard":      {"enabled": True, "kind": "enforced",
                        "about": "Per-project progress web page (static file, rewritten on every change) "
-                                "and the interactive dashboard's address.",
+                                "and the interactive dashboard's address. share: serve it on the "
+                                "machine's network address for clients on the internal network (VPN) "
+                                "only, behind the dashboard password (vmanager.py web-password).",
                        "static_file": "vai_dashboard.html", "refresh_s": 30,
-                       "host": "127.0.0.1", "port": 8765, "serve_during_run": False},
+                       "host": "127.0.0.1", "port": 8765, "serve_during_run": False,
+                       "share": False, "share_host": "0.0.0.0",
+                       "allowed_networks": ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12",
+                                            "192.168.0.0/16", "::1/128", "fc00::/7"],
+                       "session_hours": 12, "max_failed_logins": 5, "lockout_minutes": 10,
+                       "tls_cert": "", "tls_key": ""},
     "site":           {"enabled": True, "kind": "enforced",
                        "about": "The project site (site/index.html) written by the site_author agent: "
                                 "spec, AL, VP, coverage and status per AL ID. `after`: \"all\" or a "

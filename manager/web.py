@@ -14,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import types
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,8 +23,10 @@ import pipeline
 from config import Project
 from state import State
 from theme import STATUS, THEME_CSS, chip
+import webauth
 
 TOKEN = secrets.token_hex(16)
+SHARED = False  # set by serve() when the dashboard is shared: shows Sign out
 CSS = THEME_CSS
 
 STAGE_LABEL = {"spec": "Spec", "al": "AL", "vp": "VP", "env_skeleton": "Env frame",
@@ -191,6 +194,8 @@ def _side(active, project=None, state=None, nav=None, static=False):
     site = "site/index.html" if static else "/site/index.html"
     out += (f"<div class='navg'>Share</div><a href='{site}'><i></i>Project site</a>"
             f"<a href='{'site/agents.html' if static else '/site/agents.html'}'><i></i>Live agents page</a>")
+    if SHARED and not static:
+        out += "<div class='navg'>Session</div><a href='/logout'><i></i>Sign out</a>"
     if static:
         out += ("<div class='foot'>Read-only page, refreshed automatically. To act from the browser: "
                 "<code>vmanager.py web</code></div>")
@@ -630,8 +635,82 @@ def write_static(project, state):
 # ---------------------------------------------------------------------------
 # Server
 # ---------------------------------------------------------------------------
-def make_handler(project_root, commands):
+def login_page(next_path="/", error=""):
+    err = f"<div class='login-err'>{html.escape(error)}</div>" if error else ""
+    return (f"<!doctype html><html><head><meta charset='utf-8'>"
+            f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>Sign in</title><style>{CSS}"
+            ".login{min-height:100vh;display:grid;place-items:center;"
+            "background:linear-gradient(160deg,#0b1224 0%,#13204a 55%,#1e3a8a 100%)}"
+            ".login .card{width:min(380px,92vw);padding:28px 28px 24px}"
+            ".login .logo{margin-bottom:14px}.login h1{margin:0 0 4px;font-size:22px}"
+            ".login button{width:100%;justify-content:center;margin-top:14px}"
+            ".login-err{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;"
+            "padding:8px 10px;font-size:13px;margin:12px 0 0}</style></head><body>"
+            f"<div class='login'><form class='card' method='post' action='/login'>"
+            f"<div class='logo'>VAI</div><h1>Verification dashboard</h1>"
+            f"<div class='muted small'>Internal network only. Sign in with the dashboard password.</div>{err}"
+            f"<input type='hidden' name='next' value='{html.escape(next_path)}'>"
+            f"<label class='f'>Password</label>"
+            f"<input type='password' name='password' autofocus autocomplete='current-password' required>"
+            f"<button>Sign in</button></form></div></body></html>")
+
+
+def make_handler(project_root, commands, gate=None):
     class Handler(BaseHTTPRequestHandler):
+        def _client(self):
+            return self.client_address[0]
+
+        def _plain(self, status, text):
+            data = text.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _redirect(self, where, cookie=None):
+            self.send_response(303)
+            self.send_header("Location", where)
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+
+        def _guard(self, url, body=None):
+            """True when the request may go on; otherwise the answer is already sent."""
+            if gate is None:
+                return True
+            if not gate.network_ok(self._client()):
+                self._plain(403, "Forbidden: this dashboard answers only on the internal network (VPN).")
+                return False
+            if url.path == "/login":
+                if self.command == "GET":
+                    nxt = urllib.parse.parse_qs(url.query).get("next", ["/"])[0]
+                    self._send(login_page(webauth.safe_next(nxt)))
+                    return False
+                fields = {k: v[0] for k, v in urllib.parse.parse_qs(body or "").items()}
+                nxt = webauth.safe_next(fields.get("next", "/"))
+                if gate.locked(self._client()):
+                    self._send(login_page(nxt, "Too many wrong passwords: try again in a few minutes."), 429)
+                    return False
+                token = gate.login(self._client(), fields.get("password", ""))
+                if token:
+                    self._redirect(nxt, gate.cookie(token))
+                else:
+                    self._send(login_page(nxt, "Wrong password."), 401)
+                return False
+            if url.path == "/logout":
+                gate.logout(self.headers.get("Cookie"))
+                self._redirect("/login", f"{webauth.COOKIE}=; Path=/; Max-Age=0")
+                return False
+            if not gate.session_ok(self.headers.get("Cookie")):
+                if self.command == "GET":
+                    self._redirect("/login?next=" + urllib.parse.quote(self.path, safe=""))
+                else:
+                    self._plain(401, "Sign in first.")
+                return False
+            return True
+
         def _load(self):
             project = Project(project_root)
             return project, State(project)
@@ -667,6 +746,8 @@ def make_handler(project_root, commands):
 
         def do_GET(self):
             url = urllib.parse.urlparse(self.path)
+            if not self._guard(url):
+                return
             q = urllib.parse.parse_qs(url.query)
             project, state = self._load()
             if url.path == "/":
@@ -692,9 +773,11 @@ def make_handler(project_root, commands):
                 self._send(page("Not found", "<p>Not found.</p>"), 404)
 
         def do_POST(self):
-            length = int(self.headers.get("Content-Length", 0))
-            fields = {k: v[0] for k, v in urllib.parse.parse_qs(
-                self.rfile.read(length).decode()).items()}
+            length = min(int(self.headers.get("Content-Length", 0) or 0), 1 << 20)
+            raw = self.rfile.read(length).decode(errors="replace")
+            if not self._guard(urllib.parse.urlparse(self.path), raw):
+                return
+            fields = {k: v[0] for k, v in urllib.parse.parse_qs(raw).items()}
             if fields.get("token") != TOKEN:
                 self._send(page("Refused", "<p>Stale form: reload the page.</p>"), 403)
                 return
@@ -717,9 +800,42 @@ def make_handler(project_root, commands):
     return Handler
 
 
-def serve(project_root, host, port, commands, background=False):
-    server = ThreadingHTTPServer((host, port), make_handler(project_root, commands))
-    print(f"dashboard on http://{host}:{port}/" + ("" if background else "  (Ctrl-C to stop)"))
+def serve(project_root, commands, host=None, port=None, share=None, background=False):
+    """Serve the dashboard. Local only by default; `share` (or the dashboard rule's
+    `share: true`) serves it on the network address, internal network + password only."""
+    cfg = Project(project_root).rule("dashboard")
+    share = cfg.get("share", False) if share is None else share
+    host = host or (cfg.get("share_host", "0.0.0.0") if share else cfg.get("host", "127.0.0.1"))
+    port = int(port or cfg.get("port", 8765))
+    gate = None
+    if share or not webauth.is_loopback(host):
+        if not webauth.has_password():
+            if not sys.stdin.isatty() or not webauth.ask_password():
+                raise SystemExit("the shared dashboard needs a password first: vmanager.py web-password")
+        gate = webauth.Gate(cfg)
+        global SHARED
+        SHARED = True
+    server = ThreadingHTTPServer((host, port), make_handler(project_root, commands, gate))
+    scheme = "http"
+    if cfg.get("tls_cert") and cfg.get("tls_key"):
+        import ssl
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cfg["tls_cert"], cfg["tls_key"])
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+        scheme = "https"
+    tail = "" if background else "  (Ctrl-C to stop)"
+    if gate is None:
+        print(f"dashboard on {scheme}://{host}:{port}/  (this machine only){tail}")
+    else:
+        names, addrs = webauth.local_addresses()
+        if host not in ("0.0.0.0", "::"):
+            names, addrs = [], [host]
+        print("dashboard shared on the internal network (VPN), password required" + tail)
+        for a in names + addrs:
+            print(f"  {scheme}://{a}:{port}/")
+        print("  allowed client networks: " + ", ".join(str(n) for n in gate.networks))
+        if scheme == "http":
+            print("  note: plain http — traffic inside the network is not encrypted (set tls_cert/tls_key for https)")
     if background:
         import threading
         threading.Thread(target=server.serve_forever, daemon=True).start()
