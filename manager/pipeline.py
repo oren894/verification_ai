@@ -287,7 +287,9 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
             payload = {"round": rnd,
                        "previous_notes": last["notes"] if last else [],
                        "author_responses": last["responses"] if last else []}
-            task = ("Mode `review`: review the current artifact (see your role)." if rnd == 1 else
+            task = ("Mode `review`: review the current artifact (see your role). Send every note now, "
+                    "all severities in one list: later rounds only check these notes and accept new ones "
+                    "only if they are blockers or major." if rnd == 1 else
                     f"Mode `review`, round {rnd}: check each previous note against the files and set "
                     "`previous_notes`. Do not review the whole artifact again from scratch: add a new "
                     "note only if it is a blocker or major, or the author's fixes introduced it. "
