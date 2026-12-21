@@ -59,8 +59,11 @@ DEFAULT_RULES = {
     "spec_analysis":  {"enabled": True, "kind": "enforced",
                        "about": "First stage: the spec_analyst finds the gaps in the source documents, "
                                 "asks you guiding questions (options + a recommendation), and writes "
-                                "our own verification spec, which every later agent builds from.",
-                       "max_rounds": 4, "max_questions_per_round": 15,
+                                "our own verification spec, which every later agent builds from. "
+                                "One full sweep finds every gap (up to max_gaps); you get them in "
+                                "batches of max_questions_per_round; later rounds only ask what your "
+                                "answers opened; after max_rounds question rounds it asks nothing more.",
+                       "max_rounds": 4, "max_questions_per_round": 15, "max_gaps": 80,
                        "blocking_severities": ["critical", "major"]},
     "run_limits":     {"enabled": True, "kind": "enforced",
                        "about": "What agents may run and how much: set once when the project starts, "

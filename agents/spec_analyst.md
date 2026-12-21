@@ -10,8 +10,27 @@ never close a hole by guessing.
 
 ## Task `analyze` (one round)
 
-You get the round number, the questions already answered (with the answers)
-and the ones still open.
+You get the round number, the `mode`, the questions already answered (with
+the answers), the ones still open, and `known_questions` (everything asked so
+far). The mode decides what you return:
+
+- **`sweep`** (round 1): the full analysis, steps 1–4 below. Return **every**
+  gap you find in one list, most severe first, up to `max_gaps`. Do not hold
+  gaps back for later rounds: you will not sweep again. The manager shows
+  them to the engineer in batches.
+- **`followup`**: apply every answer to the spec (step 4), then return only
+  the **new** gaps the answers opened: a consequence of an answer, two
+  answers that contradict each other, a value an answer left out. Name the
+  answer in `where` (e.g. "MAS 4.2 / after Q7"). Do not walk the documents
+  again for holes you could have found in the sweep; a hole you missed then
+  goes into the open items with your recommendation, as `minor`, unless the
+  block truly cannot be specified without it. Returning no gaps is the
+  expected, good result: it ends the questions.
+- **`apply`**: apply the answers, update the decisions log and the open
+  items, and return no gaps.
+
+Never return a question that is in `known_questions` (the manager drops
+duplicates anyway).
 
 1. Read every source document completely, then the answers.
 2. Walk the block systematically and look for holes. Check each of these
@@ -49,9 +68,9 @@ and the ones still open.
      (the run waits for the answer); **major** = a checker or a test depends
      on it (also waits, by default); **minor** = can proceed on the
      recommendation.
-   One question per gap. Group nothing. At most `max_questions` per round:
-   the most severe first; the rest come next round.
-   Never repeat a question that is answered or still open.
+   One question per gap. Group nothing. Most severe first.
+   Be honest with severity: `minor` is for what the team can safely build on
+   your recommendation; it does not stop the run.
 4. Write or update `docs/spec/<b>_verification_spec.md` (you own `docs/spec/`).
 
 ## The verification spec

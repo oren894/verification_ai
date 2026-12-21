@@ -76,15 +76,30 @@ recommendation.
 
 Answer in the terminal (`answer Q3 2` = option 2, `answer Q3 ok` = the
 recommendation, or free text) or on the dashboard (the options as choices,
-the recommendation preselected, plus a box for detail). Each round folds your
-answers into `docs/spec/<b>_verification_spec.md` and asks only what is still
-open, until nothing is (`max_rounds`). Every statement there carries its
+the recommendation preselected, plus a box for detail).
+
+How the questions converge:
+
+- **One sweep.** Round 1 reads the documents once and returns every gap
+  (up to `max_gaps`, most severe first). You get them in batches of
+  `max_questions_per_round`; the next batch comes from the manager's queue,
+  with no agent call.
+- **Follow-ups only.** Later rounds fold your answers into
+  `docs/spec/<b>_verification_spec.md` and return only gaps your answers
+  opened. A round with nothing blocking ends the questions. The manager drops
+  a question asked before.
+- **A cap that asks nothing more.** After `max_rounds` question rounds, the
+  last questions are still put to you; then one round applies the answers and
+  asks nothing. What is left goes into the spec's open items with the
+  analyst's recommendation.
+
+Every statement in the spec carries its
 source: `[src: MAS 4.2]`, `[ans: Q7]` or `[assumed: Q9, open]`. The
 `spec_reviewer` checks nothing was invented or lost and every answer was
 applied; you sign it off at the `spec` gate. From then on every agent gets it
 as the binding spec, with the source documents as background.
 `vmanager.py status` lists open questions with their options. Rule
-`spec_analysis` (`max_rounds`, `max_questions_per_round`,
+`spec_analysis` (`max_rounds`, `max_questions_per_round`, `max_gaps`,
 `blocking_severities`); off = start from the AL as before.
 
 ## The RTL is a black box

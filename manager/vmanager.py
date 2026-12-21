@@ -379,7 +379,7 @@ def cmd_answer(project, state, args):
     state.add_event("human", q["from_role"], "answer", f"{q['id']}: {args.text}", ref=q["id"])
     state.save()
     pipeline._append(project.path("docs", "spec_answers.md"),
-                     f"## {q['id']}\n\n- Question: {q['question']}\n- Spec ref: {q['spec_ref']}\n"
+                     f"## {q['id']}\n\n- Question: {q['question']}\n- Spec ref: {q.get('spec_ref') or q.get('where', '')}\n"
                      f"- **Answer:** {args.text}\n")
     print(f"{q['id']} answered")
 

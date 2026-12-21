@@ -135,6 +135,21 @@ coverage. Requirements the owner set:
   open-redirect attempt; a client outside the networks gets 403; local mode
   unchanged. Not tested: on the lab machine through the real VPN, and TLS.
 
+## Fixed: spec questions did not converge
+
+- Seen on a real run: four rounds with about the same number of questions,
+  then a stop at the round limit. Cause: the analyst re-swept the documents
+  every round, capped at 15 per round, so a big MAS never ran out. Also, the
+  last round's questions were escalated before the engineer saw them.
+- Now: one full sweep (`max_gaps`), batches released by the manager with no
+  agent call, follow-up rounds only for gaps the answers opened, conservative
+  duplicate drop, and at the cap a final `apply` round instead of an
+  escalation. Projects stopped by the old limit recover on the next `run`:
+  the escalation is withdrawn and the open questions are asked.
+- Tested with a stub: 35 gaps → batches 15/15/5 → 1 follow-up with 2 → done
+  (3 analyst calls); an analyst that never converges stops at the cap and
+  applies; a stuck old-style project recovers.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

@@ -264,7 +264,8 @@ def _stepper(state):
         elif gate == "pending":
             detail = "sign-off"
         elif "analysis_round" in st and status != "done":
-            detail = f"round {st['analysis_round']}"
+            queued = len(st.get("gap_queue") or [])
+            detail = f"round {st['analysis_round']}" + (f" · {queued} queued" if queued else "")
         elif "round" in st and status != "done":
             detail = f"review {st['round'] + 1}"
         elif "iteration" in st and status != "done":

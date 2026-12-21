@@ -7,6 +7,7 @@ up from the same point.
 
 import json
 import os
+import re
 import time
 
 from runner import AgentError, run_agent
@@ -333,16 +334,88 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
 # ---------------------------------------------------------------------------
 # Spec analysis: find the holes, ask the human, write our own spec
 # ---------------------------------------------------------------------------
-ANALYZE_TASK = (
-    "Task `analyze`, round {rnd}: read the source documents and the answers so far, update the "
-    "verification spec with every answer, and return the gaps that are still open as guiding "
-    "questions (see your role). Do not ask again what is answered or already open.")
+ANALYZE_TASKS = {
+    "sweep": ("Task `analyze`, mode `sweep` (round {rnd}): read every source document completely and "
+              "return ALL the gaps you find in one list, the most severe first (up to `max_gaps`). "
+              "The manager shows them to the engineer in batches; you are not called again for the "
+              "rest. Write the first version of the verification spec, every gap as an open item."),
+    "followup": ("Task `analyze`, mode `followup` (round {rnd}): apply every answer to the verification "
+                 "spec. Return only NEW gaps that the answers opened (a consequence, a contradiction "
+                 "between answers, a value an answer left out), each naming the answer it comes from "
+                 "in `where`. Do not sweep the documents again, do not ask again anything in "
+                 "`known_questions`. No new gaps is the expected, good result."),
+    "apply": ("Task `analyze`, mode `apply` (round {rnd}): apply every answer to the verification spec "
+              "and update the decisions log and the open items. Ask nothing: return no gaps; a hole "
+              "you still see goes into the open items with your recommendation."),
+}
+SEVERITY_ORDER = {"critical": 0, "major": 1, "minor": 2}
+
+
+def _norm(text):
+    return re.sub(r"[^a-z0-9 ]+", " ", (text or "").lower()).split()
+
+
+def _duplicate(gap, known):
+    """True when the gap asks again what an earlier question (or a queued gap) asks.
+
+    Conservative on purpose: similar wording about different fields or signals is not a
+    duplicate, so only the same text, or nearly the same text at the same place, counts.
+    """
+    import difflib
+    words = " ".join(_norm(gap.get("question")))
+    where = (gap.get("where") or "").strip().lower()
+    for k in known:
+        other = " ".join(_norm(k.get("question")))
+        if words == other:
+            return True
+        if (k.get("where") or "").strip().lower() == where \
+                and difflib.SequenceMatcher(None, words, other).ratio() > 0.95:
+            return True
+    return False
+
+
+def _ask_gap(project, state, g, blocking):
+    q = state.add_question("spec_analyst", {
+        "question": g["question"], "spec_ref": g["where"], "where": g["where"],
+        "assumption": g["recommended"], "blocking": g["severity"] in blocking,
+        "category": g["category"], "severity": g["severity"], "issue": g["issue"],
+        "why": g["why_it_matters"], "options": g["options"],
+        "recommended": g["recommended"]})
+    _append(project.path("docs", "spec_questions.md"),
+            f"## {q['id']} ({g['severity']}, {g['category']}) — from spec_analyst\n\n"
+            f"- Where: {g['where']}\n- Gap: {g['issue']}\n- Why it matters: {g['why_it_matters']}\n"
+            f"- Question: {g['question']}\n"
+            + "".join(f"  - Option {i}: {o}\n" for i, o in enumerate(g["options"], 1))
+            + f"- Recommended: {g['recommended']}\n")
+    state.add_event("spec_analyst", "human", "question",
+                    f"{q['id']} ({g['severity']}): {g['question']}", stage="spec", ref=q["id"])
+
+
+def _migrate_spec_stage(state, st):
+    """Projects stopped by the old round limit: its escalation fired on questions the engineer had
+    not seen yet. Withdraw it, and let the open questions be answered like any other."""
+    if not st.get("analysis_done") or st.get("analysis_v2"):
+        return
+    st["analysis_v2"] = True
+    for e in state.d["escalations"]:
+        if e["status"] == "open" and e["stage"] == "spec" and "analysis rounds" in e["what"]:
+            e["status"] = "resolved"
+            e["decision"] = "withdrawn by the manager: the open questions are now asked normally"
+            st["analysis_done"] = False
+            st["converged"] = True
+            state.add_event("manager", "human", "note",
+                            f"{e['id']} withdrawn: answer the open spec questions instead", stage="spec",
+                            ref=e["id"])
 
 
 def spec_stage(project, state):
-    """Rounds of gap analysis and questions, then the spec is reviewed like any artifact.
+    """Gap analysis, then the spec is reviewed like any artifact.
 
-    Returns False when the stage is skipped (rule off, or an older project already past it).
+    Round 1 sweeps the documents once and returns every gap; the manager asks them in batches
+    (no agent call between batches). Later rounds only apply the answers and return the gaps the
+    answers opened; the analysis ends when such a round finds nothing blocking. After
+    `max_rounds` question rounds a last `apply` round asks nothing more. Returns False when the
+    stage is skipped (rule off, or an older project already past it).
     """
     st = state.stage("spec")
     rule = project.rule("spec_analysis")
@@ -353,54 +426,68 @@ def spec_stage(project, state):
         print("   spec analysis skipped (rule spec_analysis off, or the AL already exists)")
         return False
     st["status"] = "in_progress"
+    _migrate_spec_stage(state, st)
+    st["analysis_v2"] = True
     max_rounds = int(rule.get("max_rounds", 4))
+    batch = int(rule.get("max_questions_per_round", 15))
     blocking = set(rule.get("blocking_severities", ["critical", "major"]))
+    queue = st.setdefault("gap_queue", [])
     while not st.get("analysis_done"):
         check_pause(state)  # unanswered blocking questions stop here until you answer
-        rnd = st.get("analysis_round", 0) + 1
         mine = [q for q in state.d["questions"] if q["from_role"] == "spec_analyst"]
+        if queue:  # the next batch of gaps already found: no agent call needed
+            for g in queue[:batch]:
+                _ask_gap(project, state, g, blocking)
+            del queue[:batch]
+            if queue:
+                state.add_event("manager", "human", "note",
+                                f"{len(queue)} more spec question(s) queued for the next batch", stage="spec")
+            state.save()
+            continue
+        answered = sum(1 for q in mine if q["answer"] is not None)
+        if st.get("converged") and answered == st.get("answered_at_last_call", -1):
+            st["analysis_done"] = True
+            break
+        rnd = st.get("analysis_round", 0) + 1
+        mode = "apply" if st.get("converged") or rnd > max_rounds else ("sweep" if rnd == 1 else "followup")
         payload = {
-            "round": rnd,
-            "max_questions": rule.get("max_questions_per_round", 15),
+            "round": rnd, "mode": mode,
+            "max_gaps": int(rule.get("max_gaps", 80)) if mode == "sweep" else batch,
             "answered": [{k: q.get(k) for k in ("id", "question", "category", "where", "answer")}
                          for q in mine if q["answer"] is not None],
-            "still_open": [{k: q.get(k) for k in ("id", "question", "severity", "where")}
+            "still_open": [{k: q.get(k) for k in ("id", "question", "severity", "where", "recommended")}
                            for q in mine if q["answer"] is None],
+            "known_questions": [{k: q.get(k) for k in ("id", "question", "where")} for q in mine],
         }
-        answer = call(project, state, "spec_analyst", ANALYZE_TASK.format(rnd=rnd), "analyze",
-                      payload, label=f"spec:analyze{rnd}")
-        new = 0
-        for g in answer.get("gaps", []):
-            q = state.add_question("spec_analyst", {
-                "question": g["question"], "spec_ref": g["where"], "where": g["where"],
-                "assumption": g["recommended"], "blocking": g["severity"] in blocking,
-                "category": g["category"], "severity": g["severity"], "issue": g["issue"],
-                "why": g["why_it_matters"], "options": g["options"],
-                "recommended": g["recommended"]})
-            _append(project.path("docs", "spec_questions.md"),
-                    f"## {q['id']} ({g['severity']}, {g['category']}) — from spec_analyst\n\n"
-                    f"- Where: {g['where']}\n- Gap: {g['issue']}\n- Why it matters: {g['why_it_matters']}\n"
-                    f"- Question: {g['question']}\n"
-                    + "".join(f"  - Option {i}: {o}\n" for i, o in enumerate(g["options"], 1))
-                    + f"- Recommended: {g['recommended']}\n")
-            state.add_event("spec_analyst", "human", "question",
-                            f"{q['id']} ({g['severity']}): {g['question']}", stage="spec", ref=q["id"])
-            new += 1
+        answer = call(project, state, "spec_analyst", ANALYZE_TASKS[mode].format(rnd=rnd), "analyze",
+                      payload, label=f"spec:{mode}{rnd}")
         st["analysis_round"] = rnd
-        st.setdefault("analysis", []).append({"round": rnd, "new_questions": new,
+        st["answered_at_last_call"] = answered
+        gaps, dropped = [], 0
+        for g in answer.get("gaps", []):
+            if mode == "apply" or _duplicate(g, mine + gaps):
+                dropped += 1
+            else:
+                gaps.append(g)
+        gaps.sort(key=lambda g: SEVERITY_ORDER.get(g["severity"], 3))
+        queue.extend(gaps)
+        new_blocking = sum(1 for g in gaps if g["severity"] in blocking)
+        st.setdefault("analysis", []).append({"round": rnd, "mode": mode, "new_questions": len(gaps),
+                                              "new_blocking": new_blocking, "dropped": dropped,
                                               "summary": answer.get("summary", ""),
                                               "coverage": answer.get("coverage_of_source", "")})
-        state.save()
-        open_blocking = [q for q in state.d["questions"] if q["from_role"] == "spec_analyst"
-                         and q["answer"] is None and q["blocking"]]
-        if new == 0 and not open_blocking:
-            st["analysis_done"] = True
-        elif rnd >= max_rounds:
-            if open_blocking:
-                escalate(project, state, "spec",
-                         f"{len(open_blocking)} blocking spec question(s) still open after "
-                         f"{max_rounds} analysis rounds", {"open": [q["id"] for q in open_blocking]})
-            st["analysis_done"] = True
+        if dropped:
+            state.add_event("manager", "spec_analyst", "note",
+                            f"round {rnd}: {dropped} gap(s) dropped (already asked"
+                            f"{', or no questions in the apply round' if mode == 'apply' else ''})",
+                            stage="spec")
+        if mode == "apply" or new_blocking == 0:
+            st["converged"] = True
+        if mode == "followup" and rnd >= max_rounds and new_blocking:
+            state.add_event("manager", "human", "note",
+                            f"round {rnd} still found {new_blocking} blocking gap(s); after these are "
+                            f"answered the analysis stops asking (rule spec_analysis.max_rounds)", stage="spec")
+            st["converged"] = True
         state.save()
     # Written and reviewed like any other artifact; the human signs it off at the gate.
     st["authored"] = True
@@ -627,6 +714,9 @@ def publish_site(project, state, reason, force=False):
 # ---------------------------------------------------------------------------
 def run(project, state, only=None, until=None):
     gates = project.rule("gates")
+    if "spec" in state.d["stages"]:
+        _migrate_spec_stage(state, state.d["stages"]["spec"])
+        state.save()
     for stage_id, author, task, reviewers, two_way in STAGES:
         if only and stage_id != only:
             continue
