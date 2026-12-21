@@ -4,7 +4,7 @@ Drawn by the manager from the state (`active`, `last_runs`, `events`, open
 items), never by an agent, so it is live and exact. Three places:
 
 - `site/agents.html` in the project site, rewritten on every state save and
-  reloading itself every few seconds (manager-written, like site/data/facts.js);
+  updating itself in place every few seconds from site/data/agents_frag.js (manager-written);
 - the dashboard's Agents page (`vmanager.py web`, /agents);
 - a section of the static vai_dashboard.html.
 
@@ -123,13 +123,14 @@ CSS = """
  border-radius:6px;padding:1px 7px;justify-self:start}
 .av .empty{color:var(--muted);padding:18px 6px}
 .av .filter{font-size:12.5px;color:#1d4ed8}
+.av.stale .av-body{opacity:.6;transition:opacity .3s}
 @media (max-width:900px){.av .stats{grid-template-columns:1fr 1fr}
  .av .row{grid-template-columns:1fr}.av .row.head{display:none}}
 """
 
 JS = """
 (function(){
-  var root=document.currentScript.parentNode, sel=null;
+  var root=document.currentScript.parentNode, sel=null, last=null, busy=false;
   function apply(){
     root.querySelectorAll('.node').forEach(function(n){
       var on=!sel||n.dataset.role===sel||(sel&&root.querySelector('.edge[data-a="'+sel+'"][data-b="'+n.dataset.role+'"],.edge[data-a="'+n.dataset.role+'"][data-b="'+sel+'"]'));
@@ -140,13 +141,38 @@ JS = """
       r.style.display=(!sel||r.dataset.a===sel||r.dataset.b===sel)?'':'none';});
     var f=root.querySelector('.filter');
     if(f)f.textContent=sel?('Showing only '+sel+' · click again or Esc for all'):'';
-    try{if(sel)location.hash='agent='+sel;else history.replaceState(null,'',location.pathname+location.search);}catch(e){}
+    try{if(sel)history.replaceState(null,'','#agent='+sel);else history.replaceState(null,'',location.pathname+location.search);}catch(e){}
   }
-  root.querySelectorAll('.node').forEach(function(n){n.addEventListener('click',function(){
-    sel=(sel===n.dataset.role)?null:n.dataset.role;apply();});});
+  root.addEventListener('click',function(e){var n=e.target.closest&&e.target.closest('.node');
+    if(!n||!root.contains(n))return;sel=(sel===n.dataset.role)?null:n.dataset.role;apply();});
   document.addEventListener('keydown',function(e){if(e.key==='Escape'){sel=null;apply();}});
   var m=location.hash.match(/agent=([\\w]+)/);if(m){sel=m[1];}apply();
-  var r=root.dataset.reload;if(r){setTimeout(function(){location.reload();},parseInt(r,10)*1000);}
+  // Live update in place: only the content is replaced, and only when it changed
+  // (no page reload, so no flash, no jump to the top, the filter stays).
+  var body=root.querySelector('.av-body');
+  function swap(html){
+    root.classList.remove('stale');
+    if(typeof html!=='string'||html===last)return;
+    if(last===null){last=html;if(body.innerHTML.length)return;}
+    last=html;body.innerHTML=html;apply();
+  }
+  function fail(){root.classList.add('stale');}
+  function tick(){
+    if(busy||document.hidden)return;busy=true;
+    var done=function(){busy=false;};
+    if(root.dataset.src&&location.protocol!=='file:'){
+      fetch(root.dataset.src,{cache:'no-store',credentials:'same-origin'}).then(function(r){
+        if(!r.ok)throw r;return r.text();}).then(swap,fail).then(done,done);
+    }else if(root.dataset.js){
+      var sc=document.createElement('script');sc.src=root.dataset.js+'?t='+Date.now();
+      sc.onload=function(){swap(window.VAI_AGENTS_FRAG);sc.remove();done();};
+      sc.onerror=function(){fail();sc.remove();done();};
+      document.head.appendChild(sc);
+    }else{done();}
+  }
+  var r=parseInt(root.dataset.reload||'0',10);
+  if(r){last=body.innerHTML;setInterval(tick,r*1000);
+    document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});}
 })();
 """
 
@@ -291,7 +317,7 @@ def _tag(kind):
             f"{html.escape(kind.replace('_', ' '))}</span>")
 
 
-def fragment(project, state, reload_s=None, limit=150):
+def body(project, state, limit=150):
     st = statuses(project, state)
     active = state.d.get("active")
     events = state.d.get("events", [])
@@ -335,18 +361,26 @@ def fragment(project, state, reload_s=None, limit=150):
             + (rows or "<div class='empty'>No messages yet: they appear as soon as the first agent runs.</div>")
             + "</div>")
 
-    reload_attr = f" data-reload='{reload_s}'" if reload_s else ""
-    return (f"<div class='av'{reload_attr}><style>{CSS}</style>"
-            f"<div class='stats'>{stats}</div>"
+    return (f"<div class='stats'>{stats}</div>"
             f"<div class='card'><div class='card-h'><h3>The team</h3><div class='pills'>{status_pills}</div></div>"
             f"{svg(project, state)}<div class='kinds'>{kinds}</div>"
             "<p class='hint'>Thicker arrow = more messages · moving arrows = the latest · hover for details · "
             "click an agent to follow only its messages.</p></div>"
-            f"<div class='card'><div class='card-h'><h3>Messages</h3><span class='filter'></span></div>{feed}</div>"
-            f"<script>{JS}</script></div>")
+            f"<div class='card'><div class='card-h'><h3>Messages</h3><span class='filter'></span></div>{feed}</div>")
+
+
+def fragment(project, state, reload_s=None, limit=150, src=None, js=None):
+    """The agents view. With reload_s it updates itself in place: from `src` (a URL on the
+    dashboard server) or, opened from disk, from the `js` data file the manager rewrites."""
+    attrs = f" data-reload='{reload_s}'" if reload_s else ""
+    attrs += f" data-src='{html.escape(src)}'" if src else ""
+    attrs += f" data-js='{html.escape(js)}'" if js else ""
+    return (f"<div class='av'{attrs}><style>{CSS}</style>"
+            f"<div class='av-body'>{body(project, state, limit)}</div><script>{JS}</script></div>")
 
 
 SITE_PAGE = "site/agents.html"
+FRAG_JS = "site/data/agents_frag.js"
 
 PAGE_CSS = """
 body{margin:0;background:#f1f5f9;font-family:Inter,ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif}
@@ -372,17 +406,25 @@ def write_site_page(project, state):
             else "")
     refresh = project.rule("site").get("agents_refresh_s", 5)
     name = project.cfg.get("project_name") or project.block
-    body = (f"<!doctype html><html><head><meta charset='utf-8'>"
+    page = (f"<!doctype html><html><head><meta charset='utf-8'>"
             f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{html.escape(project.block.upper())} · Agents</title><style>{PAGE_CSS}</style></head>"
             f"<body><div class='top'><div class='bar'><div><h1>{html.escape(project.block.upper())} "
             f"verification · Agents<span class='livebadge'><i></i>Live · every {refresh}s</span></h1>"
             f"<div class='sub'>{html.escape(name)} — who is working, and what they say to each other</div>"
-            f"</div>{back}</div></div><main>{fragment(project, state, reload_s=refresh)}</main></body></html>")
+            f"</div>{back}</div></div><main>"
+            f"{fragment(project, state, reload_s=refresh, js='data/agents_frag.js')}</main></body></html>")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        f.write(body)
+        f.write(page)
     os.replace(tmp, path)
+    # The live part alone, for the page's in-place update (a script works from file://).
+    data = project.path(*FRAG_JS.split("/"))
+    os.makedirs(os.path.dirname(data), exist_ok=True)
+    text = json.dumps(body(project, state)).replace("</", "<\\/")
+    with open(data + ".tmp", "w", encoding="utf-8") as f:
+        f.write("// Written by the manager on every change. Do not edit.\nwindow.VAI_AGENTS_FRAG = " + text + ";\n")
+    os.replace(data + ".tmp", data)
 
 
 def summary_json(project, state):

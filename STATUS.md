@@ -156,6 +156,16 @@ coverage. Requirements the owner set:
   stub: a reviewer's repeated question dropped 3 times; minor notes at the
   limit → gate; a major note at the limit → escalation.
 
+## Fixed: live pages without a white flash
+
+- The agents page reloaded itself every 5 s, and the static page every 30 s,
+  with a white flash and a jump to the top. Now every page swaps only its
+  content in place when it changed (server pages fetch themselves; pages
+  opened from disk load a manager-written data file). Paused while the user
+  types or picks an option. Browser-tested: zero reloads, updates arrive,
+  scroll, filter and typed text kept, on the dashboard, the static file and
+  site/agents.html.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

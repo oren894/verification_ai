@@ -150,7 +150,7 @@ remote resources) and sends it back once with what is missing. Rule `site`
 
 ## Agents view — who works now, who talks to whom
 
-`site/agents.html` (in the project site, reloads itself every 5 s) and the
+`site/agents.html` (in the project site, updates itself in place every 5 s) and the
 dashboard's Agents page draw the team as a diagram: one box per agent, plus
 you, the manager and the supervisor, coloured by status (running, waiting,
 blocked, failed, done, idle; "needs you" on your box). Arrows are the
@@ -277,6 +277,11 @@ text in `shared/rules/<id>.md` (or a project copy) and its settings:
   stage pipeline as a stepper, status chips, AL IDs and source tags as badges,
   tables with a sticky header and a row filter, documents with a contents
   column, and questions with their options as choices.
+- **Live without reloading**: every page updates itself in place (the
+  dashboard every 5 s, the static page every `refresh_s` up to 10 s, from
+  `.vai/dashboard_live.js`): only the content is swapped, and only when it
+  changed, so there is no white flash, the scroll position, open sections and
+  the selected agent stay, and nothing updates while you type an answer.
 - Both are the `dashboard` rule (`static_file`, `refresh_s`, `host`, `port`,
   `serve_during_run`).
 

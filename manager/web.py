@@ -207,17 +207,78 @@ def _side(active, project=None, state=None, nav=None, static=False):
     return f"<nav class='side'>{out}</nav>"
 
 
-def page(title, body, nav_items=None, refresh=None, active=None, project=None, state=None):
-    meta = f"<meta http-equiv='refresh' content='{refresh}'>" if refresh else ""
+LIVE_S = 5  # dashboard pages update themselves in place this often (seconds); 0 = off
+
+LIVE_JS = """
+(function(){
+  var b=document.body, iv=parseInt(b.dataset.live||'0',10); if(!iv)return;
+  var dirty=false, busy=false;
+  function mark(e){if(e.target.closest&&e.target.closest('main'))dirty=true;}
+  document.addEventListener('input',mark,true);document.addEventListener('change',mark,true);
+  document.addEventListener('submit',function(){dirty=true;},true);
+  function typing(){
+    if(dirty)return true;
+    var a=document.activeElement;
+    if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))return true;
+    var f=document.querySelectorAll('main input[type=text],main input[type=password],main textarea');
+    for(var i=0;i<f.length;i++){if(f[i].value)return true;}
+    return false;
+  }
+  function swap(d){
+    if(!d||d.ver===b.dataset.ver||typing())return;
+    var main=document.querySelector('main.main'), side=document.querySelector('nav.side');
+    var open=[].map.call(main.querySelectorAll('details'),function(x){return x.open;});
+    main.innerHTML=d.main; if(side&&d.side)side.outerHTML=d.side;
+    [].forEach.call(main.querySelectorAll('details'),function(x,i){if(open[i])x.open=true;});
+    [].forEach.call(main.querySelectorAll('script'),function(old){
+      var s=document.createElement('script');s.textContent=old.textContent;old.parentNode.replaceChild(s,old);});
+    b.dataset.ver=d.ver; if(d.title)document.title=d.title;
+  }
+  function tick(){
+    if(busy||document.hidden||typing())return; busy=true;
+    var done=function(){busy=false;};
+    if(b.dataset.liveJs){
+      var sc=document.createElement('script');sc.src=b.dataset.liveJs+'?t='+Date.now();
+      sc.onload=function(){swap(window.VAI_DASH);sc.remove();done();};
+      sc.onerror=function(){sc.remove();done();};document.head.appendChild(sc);
+    }else if(location.protocol!=='file:'){
+      fetch(location.href,{cache:'no-store',credentials:'same-origin',redirect:'manual'}).then(function(r){
+        if(!r.ok)throw r;return r.text();}).then(function(t){
+        var doc=new DOMParser().parseFromString(t,'text/html');
+        var m=doc.querySelector('main.main'),sd=doc.querySelector('nav.side');
+        if(m)swap({ver:doc.body.dataset.ver,main:m.innerHTML,side:sd?sd.outerHTML:'',title:doc.title});
+      }).then(done,done);
+    }else{done();}
+  }
+  setInterval(tick,iv*1000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)tick();});
+})();
+"""
+
+
+def _ver(*parts):
+    import hashlib
+    return hashlib.sha1("\x00".join(parts).encode()).hexdigest()[:16]
+
+
+def page(title, body, nav_items=None, refresh=None, active=None, project=None, state=None,
+         live=None, live_js=None):
+    """A full page. It updates itself in place every `live` seconds (no reload, so no white
+    flash, no jump): from the server, or from `live_js` (a data file) for the static page.
+    `refresh` is the static page's interval."""
     if nav_items is not None and nav_items is not LIVE_NAV:
         nav = [("Sections", list(nav_items))]
         side = _side(active, project, state, nav, static=True)
     else:
         side = _side(active, project, state)
-    return (f"<!doctype html><html><head><meta charset='utf-8'>{meta}"
+    live = refresh if refresh else (LIVE_S if live is None else live)
+    attrs = f" data-live='{int(live)}' data-ver='{_ver(side, body)}'" if live else ""
+    attrs += f" data-live-js='{html.escape(live_js)}'" if live_js else ""
+    return (f"<!doctype html><html><head><meta charset='utf-8'>"
             f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body>"
-            f"<div class='shell'>{side}<main class='main'>{body}</main></div></body></html>")
+            f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body{attrs}>"
+            f"<div class='shell'>{side}<main class='main'>{body}</main></div>"
+            + (f"<script>{LIVE_JS}</script>" if live else "") + "</body></html>")
 
 
 def _main(full_page):
@@ -628,10 +689,19 @@ def write_static(project, state):
     ]
     body = "".join(f"<section id='{sid}' style='padding-top:8px;margin-bottom:46px'>{content}</section>"
                    for sid, _title, content in sections)
-    out = page(f"{project.block} verification", body,
-               nav_items=[(f"#{sid}", t) for sid, t, _ in sections],
-               refresh=cfg.get("refresh_s", 30), active="#progress", project=project, state=state)
     path = project.path(cfg.get("static_file", "vai_dashboard.html"))
+    data = project.vai_dir("dashboard_live.js")
+    rel = os.path.relpath(data, os.path.dirname(path)).replace(os.sep, "/")
+    refresh = min(int(cfg.get("refresh_s", 30)), 10)
+    nav = [(f"#{sid}", t) for sid, t, _ in sections]
+    out = page(f"{project.block} verification", body, nav_items=nav, refresh=refresh,
+               active="#progress", project=project, state=state, live_js=rel)
+    side = _side("#progress", project, state, [("Sections", nav)], static=True)
+    live = {"ver": _ver(side, body), "main": body, "side": side}
+    with open(data + ".tmp", "w", encoding="utf-8") as f:
+        f.write("// Written by the manager on every change.\nwindow.VAI_DASH = "
+                + json.dumps(live).replace("</", "<\\/") + ";\n")
+    os.replace(data + ".tmp", data)
     tmp = path + ".tmp"
     with open(tmp, "w") as f:
         f.write(out)
@@ -766,11 +836,14 @@ def make_handler(project_root, commands, gate=None):
                 self._send(rules_page(project, state))
             elif url.path == "/runs":
                 self._send(runs_page(project, state))
+            elif url.path == "/agents" and q.get("frag"):
+                import agents_view
+                self._send(agents_view.body(project, state))
             elif url.path == "/agents":
                 import agents_view
                 self._send(page("Agents", header("Agents", "Who works now and what they say to each other.", "Overview")
-                                + agents_view.fragment(project, state, reload_s=5),
-                                active="/agents", project=project, state=state))
+                                + agents_view.fragment(project, state, reload_s=5, src='/agents?frag=1'),
+                                active="/agents", project=project, state=state, live=0))
             elif url.path == "/supervision":
                 self._send(supervision_page(state, project))
             elif url.path.startswith("/site/"):
