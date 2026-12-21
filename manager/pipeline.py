@@ -795,7 +795,8 @@ def record_al_coverage(project, st, agent_view, since):
     import imc_report
     import sitefacts
 
-    al_ids = [a for a, r in sitefacts.parse_al(project.al_file()).items() if not r["removed"]]
+    al_ids = [a for a, r in sitefacts.parse_al(project.al_file()).items()
+              if not r["removed"] and not r.get("assumption")]
     res, why = imc_report.evaluate(project, al_ids, since=since)
     if res is None:
         st["al_coverage"] = agent_view
@@ -820,7 +821,7 @@ def expected_al_status(project, state):
     return {a["id"]: {"implemented": "V" if a["implemented"] == "yes" else "X",
                       "checked": "V" if a["checked"] == "hit" else "X",
                       "why": f"implemented={a['implemented']}, checked={a['checked']}"}
-            for a in facts["attributes"] if not a["removed"]}
+            for a in facts["attributes"] if not a["removed"] and not a.get("assumption")}
 
 
 def al_status_mismatches(project, expected):

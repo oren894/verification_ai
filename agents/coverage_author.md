@@ -19,6 +19,12 @@ its coverage is hit.
   scenario (e.g. "only written registers change"), in a comment listing it as
   "covered by: <assertion / scoreboard>" in a coverage map at the top of the
   covergroup file. No AL ID may be absent.
+- **The AL's coverage rows are your list**: each row (one case) becomes a bin,
+  a bin in a cross, or a cover property; its `// AL:` tag names the ID. A row
+  `Cross A × B` is a cross. A row with `(expected: …)` is also a check:
+  make sure a scoreboard or assertion owns it (change request if none does).
+  Rows for unused inputs driven X are assertions (no X propagates), not bins.
+  Keep the row's priority in a comment, so holes can be ordered by it.
 - Bins come from the spec: boundaries, legal ranges, every enum value, illegal
   values as `illegal_bins` only when the spec forbids them, `ignore_bins` with
   a reason.

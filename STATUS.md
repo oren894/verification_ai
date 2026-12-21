@@ -182,6 +182,20 @@ coverage. Requirements the owner set:
   skeptic disagrees twice → escalation, and the analyst sees the objection;
   reject needs a reason and reopens debugging. Not tested on a real failure.
 
+## Added: the team's AL practice in the agents
+
+- From the team's AL-writer guide: `al_author` (format, SYS rules, attribute
+  and Notes rules, coverage-row rules, priorities, self-review checklist,
+  re-scan after each note), `al_reviewer` (the same as review criteria),
+  `spec_analyst` (ARCH over MAS, tables, naming differences, missing pages,
+  TBD collection), `coverage_author` (coverage row → bin / cross / assertion).
+- AL format: attribute priority and coverage priority, Coverage last, one
+  coverage case per row (continuation rows with an empty ID); `parse_al`
+  reads both the new and the old format; SYS assumptions are not counted.
+  The dashboard groups coverage rows under their attribute. Tested: parse
+  of both formats, facts, expected status, dashboard rendering, AL stage
+  regression with the stub. Not tested: a real AL written by the agent.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

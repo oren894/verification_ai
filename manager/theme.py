@@ -110,12 +110,14 @@ h2.sec .count{font-size:12px;font-weight:700;color:var(--muted);background:#e2e8
 .tw{overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff;margin:10px 0 16px;max-height:72vh}
 table{border-collapse:separate;border-spacing:0;width:100%;font-size:13.5px}
 th{position:sticky;top:0;z-index:1;background:#f8fafc;text-align:left;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;
- color:var(--muted);font-weight:700;padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap}
+ color:var(--muted);font-weight:700;padding:10px 12px;border-bottom:1px solid var(--line);white-space:normal;
+ vertical-align:bottom;min-width:56px;line-height:1.3}
 td{padding:9px 12px;border-bottom:1px solid #f1f5f9;vertical-align:top;color:var(--ink2)}
 tr:last-child td{border-bottom:0}
 tbody tr:nth-child(even) td{background:#fcfdfe}
 tbody tr:hover td{background:#f5f8ff}
 td.wide{min-width:200px;max-width:560px}
+tr.cont td{border-top:0;padding-top:2px}tr.cont td:first-child{border-left:3px solid #e0e7ff}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 
 /* documents */

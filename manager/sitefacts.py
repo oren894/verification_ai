@@ -80,38 +80,51 @@ def _col(header, *names):
 
 
 def parse_al(path):
-    """AL rows keyed by ID, in file order."""
+    """AL rows keyed by ID, in file order.
+
+    The team format: one attribute row (ID filled), then one row per coverage case with the ID
+    cell empty (Coverage and Coverage Priority filled). Older ALs with a single "Test cases"
+    cell and one "Priority" column still parse."""
     out = {}
     if not os.path.exists(path):
         return out
     with open(path, encoding="utf-8", errors="replace") as f:
         md = f.read()
+    last = None
     for heading, header, row in parse_tables(md):
         i_id = _col(header, "id")
         if i_id is None or i_id >= len(row):
             continue
-        m = ID_RE.fullmatch(row[i_id].strip("` *"))
-        if not m:
-            continue
 
         def get(*names):
             i = _col(header, *names)
-            return row[i] if i is not None and i < len(row) else ""
+            return row[i].strip() if i is not None and i < len(row) else ""
 
+        cov = get("coverage (", "coverage\u00a0(", "test case") or (
+            get("coverage") if _col(header, "coverage priority") != _col(header, "coverage") else "")
+        cell = row[i_id].strip("` *")
+        m = ID_RE.fullmatch(cell)
+        if not m:
+            if not cell and last is not None and last["section"] == heading and cov:
+                last["coverage_rows"].append({"case": cov, "priority": get("coverage priority")})
+            continue
         aid = m.group(1)
-        out[aid] = {
+        last = out[aid] = {
             "id": aid,
             "group": aid.split("-")[0],
             "section": heading,
-            "attribute": get("attribute"),
+            "attribute": get("attribute (", "attribute"),
             "notes": get("notes"),
             "spec_ref": get("spec ref", "spec"),
-            "test_cases": get("test case"),
-            "priority": get("priority"),
+            "test_cases": cov,
+            "priority": get("attribute priority", "priority"),
+            "coverage_rows": ([{"case": cov, "priority": get("coverage priority")}] if cov else []),
             "al_implemented": get("implemented"),
             "al_checked": get("checked"),
-            "removed": get("attribute").lower().startswith("removed"),
+            "removed": get("attribute (", "attribute").lower().startswith("removed"),
         }
+        # System assumptions (SYS group): no priority, status or coverage of their own.
+        last["assumption"] = aid.startswith("SYS-") or last["attribute"].lower().startswith("assumption")
     return out
 
 
@@ -202,6 +215,8 @@ def collect(project, state):
         t = tags.get(aid, [])
         waived = any("waived" in " ".join(r["cells"]).lower() for r in vp.get(aid, []))
         implemented, checked, kinds = status_for(aid, t, cov, waived)
+        if row.get("assumption"):
+            implemented = checked = "assumption"
         c = cov["per_id"].get(aid) or cov["holes"].get(aid) or {}
         bug_ids = [b["id"] for b in state.d.get("bugs", [])
                    if aid in (b.get("al_ids") or []) and b["status"] in ("suspected", "confirmed", "retest")]
@@ -213,11 +228,11 @@ def collect(project, state):
     unknown_tags = sorted(set(tags) - set(al))
 
     totals = {"attributes": len(attributes),
-              "active": sum(1 for a in attributes if not a["removed"])}
+              "active": sum(1 for a in attributes if not a["removed"] and not a.get("assumption"))}
     for key in ("implemented", "checked"):
         counts = {}
         for a in attributes:
-            if not a["removed"]:
+            if not a["removed"] and not a.get("assumption"):
                 counts[a[key]] = counts.get(a[key], 0) + 1
         totals[key] = counts
 
@@ -266,7 +281,8 @@ def collect(project, state):
                     "closed": "retest passed", "rejected": "the engineer said it is not an RTL bug"},
             "implemented": {"yes": "a coverpoint and other code name the ID",
                             "partial": "code names the ID, but no coverpoint does",
-                            "no": "no `AL:` tag in sv/ names the ID"},
+                            "no": "no `AL:` tag in sv/ names the ID",
+                            "assumption": "a system assumption (SYS): nothing to implement or check"},
             "checked": {"hit": "covered and hit in the last coverage run",
                         "partial": "some bins hit", "missed": "coverage exists, not hit",
                         "not in report": "tagged, but the item is missing from the imc report",

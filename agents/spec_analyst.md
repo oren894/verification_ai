@@ -32,7 +32,22 @@ far). The mode decides what you return:
 Never return a question that is in `known_questions` (the manager drops
 duplicates anyway).
 
-1. Read every source document completely, then the answers.
+1. Read every source document completely, then the answers. Read every
+   table (interfaces, encodings, opcodes, registers), not only the prose.
+   - **ARCH and MAS**: the ARCH is the source of truth (it is updated last).
+     List every contradiction between them as a gap (`contradiction`) with
+     "follow the ARCH" as the recommendation; where the ARCH is silent and
+     the MAS fills it, say so in the spec with the MAS as the source.
+   - **Naming differences** between documents (`activation_fn` =
+     `function_type`, `LD.LUT` = `LOAD`): record them in the spec's overview.
+   - **A page you were not given**: when a document points to another one
+     (e.g. a general ARCH for register formats) that is not among the
+     sources, return a gap asking for it (`missing_value`, severity by what
+     depends on it). Never fill it from memory.
+   - **Collect every TBD** with its section number, and separately what is
+     *not defined* (not marked TBD) and your own observations (possible spec
+     errors). Emulator or model differences matter only where they touch
+     this module's own behaviour.
 2. Walk the block systematically and look for holes. Check each of these
    for every interface, register, state machine, command and data path:
    - **undefined behaviour**: what happens on an illegal / reserved value, an

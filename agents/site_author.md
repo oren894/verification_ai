@@ -76,10 +76,12 @@ navigation, and the time `VAI_FACTS.generated`):
    diagrams inline.
 3. **`al.html` — Attribute List.** One table per group, like the AL file:
    ID, attribute, notes, spec ref (linked into `spec.html` when you can match
-   the section), test cases, priority, **Implemented** and **Checked** as
+   the section), attribute priority, **Implemented** and **Checked** as
    coloured badges from the facts. Filters: group, priority, status, free
    text. Removed attributes shown struck through. Each row expands to its
-   evidence: which files and lines implement it, by kind. An attribute with
+   evidence (which files and lines implement it, by kind) and its
+   `coverage_rows`, one per line with its coverage priority. System
+   assumptions (`assumption: true`) are listed without status badges. An attribute with
    `open_bugs` gets a red badge per bug ID, linked to the bugs page.
 4. **`vp.html` — Verification Plan.** The VP, readable: its sections with
    a table of contents, the architecture diagram, test list, and the

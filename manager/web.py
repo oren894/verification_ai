@@ -65,7 +65,7 @@ def _cell(text, header=""):
             return chip("✗ not yet", "gray")
         if raw.upper() == "W":
             return chip("waived", "violet")
-    if h.startswith("priority") and raw.lower() in ("high", "medium", "low"):
+    if "priority" in h and raw.lower() in ("high", "medium", "low"):
         return chip(raw, {"high": "red", "medium": "amber", "low": "gray"}[raw.lower()])
     if h.startswith(("status", "severity", "verdict", "result")) and raw.lower() in STATUS:
         return chip(raw)
@@ -78,7 +78,8 @@ WIDE_HEADERS = ("attribute", "description", "notes", "scenario", "question", "be
 
 def _wide(text, header):
     """Long-text columns get a minimum width so words don't stack one per line."""
-    return len(text.strip()) > 40 or any(w in header.lower() for w in WIDE_HEADERS)
+    t = text.strip()
+    return len(t) > 40 or (len(t) > 12 and any(w in header.lower() for w in WIDE_HEADERS))
 
 
 def _slug(text, used):
@@ -122,7 +123,7 @@ def markdown(md, anchors=False, toc=None):
             if rows:
                 header = rows[0]
                 head = "".join(f"<th>{_inline(c)}</th>" for c in header)
-                body = "".join("<tr>" + "".join(
+                body = "".join(("<tr class='cont'>" if r and not r[0].strip() else "<tr>") + "".join(
                     f"<td{' class=wide' if _wide(c, header[j] if j < len(header) else '') else ''}>"
                     f"{_cell(c, header[j] if j < len(header) else '')}</td>"
                     for j, c in enumerate(r)) + "</tr>" for r in rows[1:])

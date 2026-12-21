@@ -106,6 +106,31 @@ as the binding spec, with the source documents as background.
 `spec_analysis` (`max_rounds`, `max_questions_per_round`, `max_gaps`,
 `blocking_severities`); off = start from the AL as before.
 
+## The AL — in the team's format and by its rules
+
+The AL follows the team's AL practice (`agents/al_author.md`): one section per
+group, attributes "The module shall …" that are checkable from outside, and
+under each attribute **one coverage case per row** (the coverage rows are the
+heart of the AL). The columns: ID · Attribute · Notes / Assumptions · Spec ref
+· Attribute Priority · Coverage Priority · Implemented · Checked · Coverage
+(always last). A coverage row below its attribute leaves the ID empty.
+
+- SYS holds only global assumptions, with no priority, status or coverage;
+  the manager does not count them as unimplemented.
+- Coverage rows: a random baseline, boundaries (min, min+1, max−1, max) and
+  both sides of every decision, configuration coverage, every unused input
+  driven random and driven X, transitions, no "/"-combined cases, no ranges,
+  `(expected: …)` only for what a checker can verify.
+- Notes keep TBDs with their section, apart from "not defined", our own
+  observations and "to confirm with the architect". ARCH over MAS.
+- Priorities on both levels, the whole High / Medium / Low scale; a coverage
+  row never above its attribute.
+
+The AL reviewers check the same list; the spec analyst applies ARCH-over-MAS,
+collects every TBD and asks for pages it was not given; the coverage author
+turns each coverage row into a bin or a cross. Older ALs (one "Test cases"
+cell, one "Priority") still parse.
+
 ## When a test fails: environment, RTL or spec?
 
 The `debug_runner` runs the tests and groups the failures by their first
