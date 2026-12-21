@@ -69,6 +69,14 @@ AUTHOR_TASKS = {
 # ---------------------------------------------------------------------------
 def absorb(project, state, role_name, answer):
     for q in answer.get("spec_questions", []):
+        q = dict(q, where=q.get("where") or q.get("spec_ref", ""))
+        same = _duplicate(q, state.d["questions"])
+        if same is not None:  # already asked (by anyone): never ask the engineer twice
+            state.add_event("manager", role_name, "note",
+                            f"question dropped, already asked as {same['id']}"
+                            + (f" (answered: {str(same['answer'])[:80]})" if same.get("answer") is not None else ""),
+                            ref=same["id"])
+            continue
         item = state.add_question(role_name, q)
         state.add_event(role_name, "human", "question",
                         f"{item['id']}{' (BLOCKING)' if q['blocking'] else ''}: {q['question']}",
@@ -279,10 +287,12 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
             payload = {"round": rnd,
                        "previous_notes": last["notes"] if last else [],
                        "author_responses": last["responses"] if last else []}
-            answer = call(project, state, r,
-                          "Mode `review`: review the current artifact (see your role). "
-                          "On round > 1 check each previous note against the files.",
-                          "review", payload, label=f"{stage_id}:review{rnd}")
+            task = ("Mode `review`: review the current artifact (see your role)." if rnd == 1 else
+                    f"Mode `review`, round {rnd}: check each previous note against the files and set "
+                    "`previous_notes`. Do not review the whole artifact again from scratch: add a new "
+                    "note only if it is a blocker or major, or the author's fixes introduced it. "
+                    "Approve when no blocker or major note is left.")
+            answer = call(project, state, r, task, "review", payload, label=f"{stage_id}:review{rnd}")
             notes = _renumber(answer.get("notes", []), f"{stage_id}-r{rnd}-{i}")
             per_reviewer.append((r, answer, notes))
             if not (two_way and len(reviewers) == 2) or answer["verdict"] == "approve":
@@ -306,6 +316,17 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
         else:
             notes = [n for _, _, ns in per_reviewer for n in ns]
 
+        if st["round"] >= max_rounds and all(n.get("severity") == "minor" for n in notes):
+            # Only minor notes left at the limit: the author applies what is right, the stage ends.
+            call(project, state, author,
+                 "Last review round: only minor notes are left. Apply what is right; answer each by id.",
+                 "author", {"notes": notes}, label=f"{stage_id}:optional")
+            state.add_event("manager", author, "note",
+                            f"review limit reached with {len(notes)} minor note(s) only: stage done",
+                            stage=stage_id)
+            st["status"] = "done"
+            state.save()
+            return
         if st["round"] >= max_rounds:
             escalate(project, state, stage_id,
                      f"review still requests changes after {max_rounds} fix rounds",
@@ -356,7 +377,7 @@ def _norm(text):
 
 
 def _duplicate(gap, known):
-    """True when the gap asks again what an earlier question (or a queued gap) asks.
+    """The earlier question (or queued gap) this one asks again, or None.
 
     Conservative on purpose: similar wording about different fields or signals is not a
     duplicate, so only the same text, or nearly the same text at the same place, counts.
@@ -367,11 +388,11 @@ def _duplicate(gap, known):
     for k in known:
         other = " ".join(_norm(k.get("question")))
         if words == other:
-            return True
+            return k
         if (k.get("where") or "").strip().lower() == where \
                 and difflib.SequenceMatcher(None, words, other).ratio() > 0.95:
-            return True
-    return False
+            return k
+    return None
 
 
 def _ask_gap(project, state, g, blocking):
@@ -465,7 +486,7 @@ def spec_stage(project, state):
         st["answered_at_last_call"] = answered
         gaps, dropped = [], 0
         for g in answer.get("gaps", []):
-            if mode == "apply" or _duplicate(g, mine + gaps):
+            if mode == "apply" or _duplicate(g, mine + gaps) is not None:
                 dropped += 1
             else:
                 gaps.append(g)
@@ -692,7 +713,8 @@ def publish_site(project, state, reason, force=False):
             state.save()
             return
         for q in answer.get("spec_questions", []):
-            state.add_question("site_author", dict(q, blocking=False))
+            if _duplicate(dict(q, where=q.get("spec_ref", "")), state.d["questions"]) is None:
+                state.add_question("site_author", dict(q, blocking=False))
         for fp in answer.get("fact_problems", []):
             state.add_event("site_author", "manager", "fact_problem",
                             f"{fp['al_id']}: {fp['problem']}", stage="site")

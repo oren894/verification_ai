@@ -149,6 +149,12 @@ coverage. Requirements the owner set:
 - Tested with a stub: 35 gaps → batches 15/15/5 → 1 follow-up with 2 → done
   (3 analyst calls); an analyst that never converges stops at the cap and
   applies; a stuck old-style project recovers.
+- Same pattern fixed elsewhere: questions from any other agent are dropped
+  when already asked (by anyone, answered or not); review rounds after the
+  first only check earlier notes plus new blocker/major ones; at the review
+  limit only-minor notes end the stage instead of escalating. Tested with a
+  stub: a reviewer's repeated question dropped 3 times; minor notes at the
+  limit → gate; a major note at the limit → escalation.
 
 ## Not tested yet
 

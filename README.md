@@ -51,11 +51,15 @@ What it enforces in code, not just in prompts:
 - **Review loops** — reviewers note, the author fixes and answers every note by
   id, reviewers check again, until all approve. The two AL reviewers merge and
   confirm one list before the author sees it; disagreement they cannot settle
-  is passed to the author marked as disputed. After `max_rounds` the loop
-  escalates to a human.
+  is passed to the author marked as disputed. From round 2 reviewers check
+  their earlier notes and add a new note only if it is a blocker or major, or
+  the fixes caused it, so the loop converges. After `max_rounds`, if only minor
+  notes are left the author applies what is right and the stage ends;
+  otherwise the loop escalates to a human.
 - **Spec questions** — collected in `docs/spec_questions.md`; a blocking one
   pauses the run until you answer; answers go to `docs/spec_answers.md`, which
-  every agent reads as binding.
+  every agent reads as binding. A question that any agent asks again (the same
+  text, or nearly the same at the same place) is dropped, not put to you twice.
 - **Gates** — after the AL and the VP the run waits for your approval.
 - **Tools** — agents can run only `manager/vai_sim.py` to compile and simulate;
   it launches through the `eda` rule (by default the lab's `qrun` wrapper).
