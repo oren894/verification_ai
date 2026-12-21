@@ -196,6 +196,27 @@ coverage. Requirements the owner set:
   of both formats, facts, expected status, dashboard rendering, AL stage
   regression with the stub. Not tested: a real AL written by the agent.
 
+## Added: specific practice for every author and reviewer
+
+- The other authors got the same kind of concrete practice and self-review
+  list as the AL author: `vp_author` (sections that each build agent can
+  work from alone, every AL coverage row traced to a bin and a test, SYS →
+  constraints, compare points, concrete numbers), `uvm_agents_author` (driver
+  reset, idle and X on unused fields, bounded waits; monitor from the pins
+  only; protocol checks), `refmodel_author` (timing level, explicit
+  arithmetic, X handling, per-operation compare, scoreboards fail on zero
+  compares), `environment_author` (pack, interfaces, top with timeout, config
+  object, objections, pass/fail line, list order), `sequences_author` (one
+  named constraint per rule, corner-weighted distributions, the sequence set,
+  tests that print seed and knobs, hole closing within the spec),
+  `sva_author` (`disable iff`, `|->`/`|=>`, bounded delays, covers against
+  vacuity, X checks, assert vs assume) and `coverage_author` (sampling,
+  explicit bins, crosses, options).
+- The matching reviewers (`vp_reviewer`, `environment_guide`,
+  `refmodel_reviewer`, `sequences_reviewer`, `coverage_reviewer`,
+  `sva_reviewer`) check the same lists. Paths, ownership, tasks and schemas
+  are unchanged. Tested: every role's prompt loads. Not tested on a real run.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

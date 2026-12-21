@@ -123,6 +123,13 @@ heart of the AL). The columns: ID · Attribute · Notes / Assumptions · Spec re
   `(expected: …)` only for what a checker can verify.
 - Notes keep TBDs with their section, apart from "not defined", our own
   observations and "to confirm with the architect". ARCH over MAS.
+
+The other authors follow the same idea: each prompt (`agents/*_author.md`)
+holds concrete practice for its part (driver reset and X on unused inputs,
+monitor from the pins only, explicit model arithmetic, scoreboards that fail
+on zero compares, corner-weighted constraints, `disable iff` and covers
+against vacuity, explicit bins) and ends with a self-review list; the
+matching reviewer checks the same list.
 - Priorities on both levels, the whole High / Medium / Low scale; a coverage
   row never above its attribute.
 

@@ -7,14 +7,32 @@ Look for:
 
 - **Traceability gaps** (highest value): an AL ID with no stimulus, checker,
   coverage or test in the matrix, or a waiver without a real reason. Check
-  every ID, one by one.
+  every ID, one by one, **and every coverage row** under it: each must map to
+  a named bin, cross or assertion and to a test that drives it. A SYS
+  assumption must map to a constraint.
+- **Covered but not checked**: an attribute with coverage but no checker
+  (scoreboard compare or assertion) that would fail if the DUT did it wrong.
 - **Plan vs spec**: a planned check, model behaviour or constraint that
-  contradicts the spec; a spec rule with no checker.
+  contradicts the spec; a spec rule with no checker; a constraint that
+  excludes a legal case the AL covers.
 - **Buildability**: could an agent build each component from the VP alone?
-  Missing item fields, unclear model timing, unnamed knobs, ambiguous
-  scoreboard compare points.
+  Missing item fields, unnamed knobs or knobs without defaults and ranges,
+  unclear model timing, ambiguous scoreboard compare points (when, which
+  fields per operation, in order or not), no end-of-test checks, run lengths
+  and seed counts not given.
+- **Stimulus plan**: a random baseline per operation; directed corners for the
+  AL's boundaries and both sides of each decision; back-to-back and idle
+  gaps; reset in the middle; transitions between operations; unused inputs
+  driven random and X; violations only behind knobs.
+- **Checking plan**: X checks on outputs; scoreboards fail when they compared
+  nothing or end with expected items left; assertions name the spec rule and
+  sit on the DUT's ports (the RTL is hidden).
+- **Coverage plan**: no automatic bins on wide fields; boundary bins; crosses
+  only where the AL asks; nothing that can never close.
 - **Build manifest**: every component has a file, an owner role whose
   ownership covers the path, and dependencies that respect the list order.
+- **Vague text**: "as needed", "etc.", "long run", ranges where a number
+  belongs.
 - **Reuse and conventions**: an IP that should be reused, a pattern that
   diverges from the reference environments without reason.
 

@@ -32,3 +32,29 @@ its coverage is hit.
 - Sample what the design *did*, from the model's view of the DUT, not what the
   generator intended.
 - Compile with the sim helper.
+
+## Writing covergroups
+
+- **Sampling**: covergroups are sampled from the coverage item when the model
+  publishes it (`write()` calls `sample()`), never on every clock; guard
+  coverpoints with `iff` for the operation they belong to, so a field is
+  only counted when the operation uses it.
+- **Bins**: explicit bins for wide fields (no automatic bins over 2^16
+  values): the boundaries as single-value bins (min, min+1, max−1, max), the
+  rest as a few ranges; one bin per enum value; transitions with `=>` bins
+  when the AL row is a sequence of values.
+- **Crosses**: only those the AL asks for; `ignore_bins` (with a comment and
+  the spec reason) for combinations the spec makes impossible, so the cross
+  can reach 100%.
+- **Options**: `option.per_instance = 1`, `option.goal = 100`,
+  `option.comment` with the AL group; name every coverpoint and bin after the
+  AL row it represents, so the report can be read back to the AL.
+- **No hole that can never close**: every bin must be reachable by legal
+  stimulus. If one is not, it is a question, not a bin.
+
+## Self-review
+
+- Every AL ID and every coverage row appears, once, with its tag and priority.
+- No automatic bins on wide fields; no bin the spec makes impossible.
+- Every coverpoint is guarded by its operation and samples model data.
+- Every `(expected: …)` row has a checker that owns it.
