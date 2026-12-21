@@ -294,5 +294,31 @@
       "env"
     ],
     "owns": []
+  },
+  "failure_analyst": {
+    "prompt": "agents/failure_analyst.md",
+    "access": "debug",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "vp",
+      "env"
+    ],
+    "owns": [
+      "reports/triage/**"
+    ]
+  },
+  "failure_reviewer": {
+    "prompt": "agents/failure_reviewer.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "al",
+      "vp",
+      "env"
+    ],
+    "owns": []
   }
 }

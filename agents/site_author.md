@@ -79,7 +79,8 @@ navigation, and the time `VAI_FACTS.generated`):
    the section), test cases, priority, **Implemented** and **Checked** as
    coloured badges from the facts. Filters: group, priority, status, free
    text. Removed attributes shown struck through. Each row expands to its
-   evidence: which files and lines implement it, by kind.
+   evidence: which files and lines implement it, by kind. An attribute with
+   `open_bugs` gets a red badge per bug ID, linked to the bugs page.
 4. **`vp.html` — Verification Plan.** The VP, readable: its sections with
    a table of contents, the architecture diagram, test list, and the
    traceability matrix with each AL ID linked to its AL row and a status
@@ -89,11 +90,16 @@ navigation, and the time `VAI_FACTS.generated`):
    percent and the open-bin detail; sortable; totals per group and per
    priority; the holes listed first. When no coverage run exists, say so
    plainly ("not run yet"), never show 0% as if measured.
-6. **`questions.html`** — spec questions with their answers and working
+6. **`bugs.html` — RTL bugs** (from `VAI_FACTS.bugs`, rendered in the
+   browser): one card per bug with its status (legend `status_legend.bug`),
+   expected vs observed, spec ref, AL IDs linked to their AL rows, failing
+   runs, the reproduce command and a link to its report. Open ones first.
+   An empty list says so plainly.
+7. **`questions.html`** — spec questions with their answers and working
    assumptions, and human decisions. The spec analyst's questions carry a
    category, severity, the gap, why it matters, the options and the
    recommendation: show them, answered ones with the chosen answer.
-7. **`agents.html`** is written live by the manager (the team diagram, who is
+8. **`agents.html`** is written live by the manager (the team diagram, who is
    running, the messages between agents). Do not write or change it: put it
    in every page's navigation as "Agents", and on the overview show the
    agent statuses from `VAI_FACTS.agents` with a link to it.

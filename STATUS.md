@@ -166,6 +166,22 @@ coverage. Requirements the owner set:
   scroll, filter and typed text kept, on the dashboard, the static file and
   site/agents.html.
 
+## Added: failure analysis and RTL bugs
+
+- `failure_analyst` (black-box root cause: stimulus legal? expectation per
+  spec? spec clear? only then RTL) and `failure_reviewer` (skeptic for every
+  RTL-bug claim). Upheld claims become bugs B1.. with a designer-ready report
+  in `reports/bugs/`; repeats are matched by first-error signature; when all
+  failures are known bugs the debug stage ends; `bug` command and the RTL bugs
+  page for confirm / reject / fixed (automatic retest, closed on pass);
+  disputes twice → escalation; bugs on the AL attributes in the site facts.
+  The `debug_runner` no longer classifies test failures itself.
+- Tested with a stub: env bug → change request done; RTL bug → challenged,
+  upheld, B1 with report; same failure with other numbers and seed → matched
+  to B1 without analysis, stage done; confirm → fixed → retest → closed;
+  skeptic disagrees twice → escalation, and the analyst sees the objection;
+  reject needs a reason and reopens debugging. Not tested on a real failure.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

@@ -97,10 +97,11 @@ CONFIRM = _obj({
 
 DEBUG = _obj(dict({
     "summary": STR,
-    "status": {"type": "string", "enum": ["clean", "failures_triaged", "blocked"]},
     "runs": _arr(_obj({"test": STR, "seed": STR, "result": STR})),
-    "dut_bugs": _arr(_obj({
-        "title": STR, "test": STR, "seed": STR, "evidence": STR, "spec_ref": STR,
+    "status": {"type": "string", "enum": ["clean", "failures_found", "blocked"]},
+    "failures": _arr(_obj({
+        "id": STR, "test": STR, "seed": STR, "first_error": STR, "log": STR,
+        "also_seen_in": _arr(STR),
     })),
     "coverage_percent": {"type": ["number", "null"]},
     "coverage_holes": _arr(_obj({
@@ -158,7 +159,41 @@ ANALYZE = _obj(dict({
     "coverage_of_source": STR,
 }, **COMMON))
 
+TRIAGE = _obj(dict({
+    "summary": STR,
+    "files_written": _arr(STR),
+    "verdicts": _arr(_obj({
+        "failure_id": STR,
+        "verdict": {"type": "string", "enum": [
+            "env_bug", "dut_bug", "spec_ambiguity", "infrastructure", "needs_more_info"]},
+        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+        "title": STR,
+        "first_error": STR,
+        "expected": STR,
+        "observed": STR,
+        "spec_ref": STR,
+        "al_ids": _arr(STR),
+        "evidence": STR,
+        "why_not_env": STR,
+        "repro": STR,
+        "owner_role": STR,
+        "next_step": STR,
+    })),
+}, **COMMON))
+
+CHALLENGE = _obj(dict({
+    "summary": STR,
+    "results": _arr(_obj({
+        "failure_id": STR,
+        "upheld": BOOL,
+        "reason": STR,
+        "alternative_cause": STR,
+    })),
+}, **COMMON))
+
 BY_KIND = {
+    "triage": TRIAGE,
+    "challenge": CHALLENGE,
     "analyze": ANALYZE,
     "author": AUTHOR,
     "review": REVIEW,

@@ -23,6 +23,7 @@ import json
 import os
 import shutil
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -406,6 +407,46 @@ def cmd_resolve(project, state, args):
     print(f"{e['id']} resolved")
 
 
+def cmd_bug(project, state, args):
+    """Suspected RTL bugs: list, confirm (send to the designer), reject (not a bug), fixed (retest)."""
+    bugs = state.d["bugs"]
+    if not args.id:
+        if not bugs:
+            print("no RTL bugs found")
+        for b in bugs:
+            print(f"{b['id']:4s} {b['status']:10s} {b['title']}\n     runs: {', '.join(b['runs'][:4])}"
+                  f"{' …' if len(b['runs']) > 4 else ''}   report: {b.get('report', '')}")
+        return 0
+    b = state.find("bugs", args.id)
+    action, note = (args.action or "").lower(), args.note or ""
+    when = time.strftime("%Y-%m-%d %H:%M")
+    if action == "confirm":
+        b["status"] = "confirmed"
+        b["history"].append(f"{when}: confirmed by the engineer{': ' + note if note else ''}")
+    elif action == "reject":
+        if not note:
+            raise SystemExit('say why: vmanager.py bug B1 reject "the spec allows ..."')
+        b["status"], b["human_reason"] = "rejected", note
+        b["history"].append(f"{when}: rejected by the engineer: {note}")
+    elif action == "fixed":
+        b["status"] = "retest"
+        b["history"].append(f"{when}: the designer says fixed{': ' + note if note else ''}; retest")
+    else:
+        raise SystemExit("use: vmanager.py bug [B1 confirm|reject \"why\"|fixed]")
+    if action in ("reject", "fixed"):
+        # back to debugging: a rejected claim goes back to the analyst, a fix gets a retest
+        st = state.d["stages"].get(b["stage"]) or state.d["stages"].get("debug")
+        if st is not None:
+            st["status"], st["iteration"] = "in_progress", 0
+    pipeline.write_bug_report(project, b)
+    state.add_event("human", "failure_analyst" if action == "reject" else "debug_runner", "decision",
+                    f"{b['id']} {action}{': ' + note if note else ''}", stage=b["stage"].split("_")[0],
+                    ref=b["id"])
+    state.save()
+    _decision_log(project, f"- Bug {b['id']} ({b['title']}) {action}{': ' + note if note else ''}")
+    print(f"{b['id']} {b['status']}")
+
+
 def cmd_rule_change(project, state, args):
     rc = state.find("rule_changes", args.id)
     if args.verdict not in ("applied", "rejected"):
@@ -498,6 +539,10 @@ def main(argv=None):
     sub.add_parser("supervision")
     p = sub.add_parser("limits", help="show the run conditions; --ask to change them")
     p.add_argument("--ask", action="store_true")
+    p = sub.add_parser("bug", help='RTL bugs: bug (list) | bug B1 confirm | bug B1 reject "why" | bug B1 fixed')
+    p.add_argument("id", nargs="?")
+    p.add_argument("action", nargs="?")
+    p.add_argument("note", nargs="?")
     p = sub.add_parser("rule-change")
     p.add_argument("id")
     p.add_argument("verdict")
@@ -512,7 +557,8 @@ def main(argv=None):
     project = Project(args.project)
     state = State(project)
     commands = {"rules": cmd_rules, "approve": cmd_approve, "reject": cmd_reject,
-                "answer": cmd_answer, "resolve": cmd_resolve, "rule-change": cmd_rule_change}
+                "answer": cmd_answer, "resolve": cmd_resolve, "rule-change": cmd_rule_change,
+                "bug": cmd_bug}
     if args.cmd == "web":
         import web
         web.serve(project.root, commands, host=args.host, port=args.port, share=args.share or None)
@@ -526,7 +572,7 @@ def main(argv=None):
     handler = {"rules": cmd_rules, "run": cmd_run, "status": cmd_status,
                "approve": cmd_approve, "reject": cmd_reject, "answer": cmd_answer,
                "resolve": cmd_resolve, "rule-change": cmd_rule_change,
-               "site": cmd_site, "supervision": cmd_supervision,
+               "site": cmd_site, "supervision": cmd_supervision, "bug": cmd_bug,
                "limits": cmd_limits}[args.cmd]
     return handler(project, state, args) or 0
 

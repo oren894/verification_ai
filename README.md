@@ -24,7 +24,7 @@ the generated environment live in each project's own repository.
 | Coverage | `coverage_author` (every AL ID) | `coverage_reviewer` | AL, VP |
 | Assertions | `sva_author` | `sva_reviewer` | VP, spec |
 | Integration | `environment_author` (`integrate`) | `environment_guide` | VP |
-| Debug | `debug_runner` (owns only `reports/`) | – | everything |
+| Debug | `debug_runner` runs; `failure_analyst` finds whose bug each failure is | `failure_reviewer` (challenges every RTL-bug claim) | everything |
 | Coverage closure | `debug_runner` → `sequences_author` / `coverage_author` | – | coverage report |
 | Project site (after every stage) | `site_author` (owns `site/`) | – | spec, AL, VP, reports, manager facts |
 | Every agent run | – | `supervisor` (read-only) checks it did nothing it may not | the run's claims, diff, sim journal |
@@ -105,6 +105,47 @@ as the binding spec, with the source documents as background.
 `vmanager.py status` lists open questions with their options. Rule
 `spec_analysis` (`max_rounds`, `max_questions_per_round`, `max_gaps`,
 `blocking_severities`); off = start from the AL as before.
+
+## When a test fails: environment, RTL or spec?
+
+The `debug_runner` runs the tests and groups the failures by their first
+error. It does not decide whose bug it is. Every new failure goes to the
+**`failure_analyst`**, which works black-box (it never sees the RTL):
+
+1. Was the stimulus legal per the spec? If not, it is an **environment bug**:
+   a change request to the sequence or agent author.
+2. Does the expectation (reference model, checker) follow the spec? If not,
+   it is an **environment bug** for the model or checker author.
+3. Is the spec clear? If not, it is a **spec question** to you.
+4. Only when all three hold and the DUT's ports contradict a cited statement
+   is it an **RTL bug**. Infrastructure problems, and "needs more info" with
+   exactly what to run next, are the other verdicts.
+
+Every RTL-bug claim then goes to the **`failure_reviewer`**, a skeptic that
+tries to find an environment or spec cause. Only a claim it cannot refute
+becomes a bug, `B1`, `B2`, …, with a report for the designer in
+`reports/bugs/B1.md`: expected vs observed, the spec statement, the AL IDs,
+the failing runs, a reproduce command, why it is not the environment, and the
+skeptic's check. If the two disagree twice on the same failure, it comes to
+you with both positions.
+
+- Later runs that fail the same way (numbers and times aside) are added to
+  the bug without a new analysis. When every failure left is a known bug, the
+  debug stage ends and the run goes on.
+- You decide on the dashboard's **RTL bugs** page or in the CLI:
+
+  ```bash
+  python3 manager/vmanager.py bug                      # list
+  python3 manager/vmanager.py bug B1 confirm           # real: goes to the designer
+  python3 manager/vmanager.py bug B1 reject "why"      # not a bug: back to the analyst
+  python3 manager/vmanager.py bug B1 fixed "rtl r123"  # the designer fixed it: retest
+  ```
+
+  After `fixed`, the next `run` reruns the bug's tests; it is closed when
+  they pass. Your reason for a `reject` is binding for the analyst.
+- The AL and the project site mark the attributes an open bug touches.
+- Rule `dut_bugs`: `challenge` (the skeptic, default on), `pause_on_new`
+  (stop the run at each new suspected bug, default off), `max_disputes`.
 
 ## The RTL is a black box
 

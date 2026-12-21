@@ -30,7 +30,7 @@ POS = {
     "sequences_author": (1040, 250), "sequences_reviewer": (1040, 400),
     "coverage_author": (1160, 250), "coverage_reviewer": (1160, 400),
     "sva_author": (1280, 250), "sva_reviewer": (1280, 400),
-    "debug_runner": (1450, 325),
+    "debug_runner": (1450, 215), "failure_analyst": (1450, 325), "failure_reviewer": (1450, 435),
     "supervisor": (690, 555), "manager": (930, 555), "site_author": (1170, 555),
 }
 LANES = [("Spec", 15, 150), ("AL", 180, 250), ("VP", 435, 150), ("Build", 610, 735), ("Debug & closure", 1370, 170)]
@@ -44,7 +44,8 @@ LABEL = {"spec_analyst": "Spec analyst", "spec_reviewer": "Spec reviewer", "huma
          "coverage_author": "Coverage", "coverage_reviewer": "Coverage rev.",
          "sva_author": "SVA", "sva_reviewer": "SVA reviewer", "debug_runner": "Run & debug",
          "supervisor": "Supervisor", "site_author": "Site", "al_author": "AL author",
-         "vp_author": "VP author", "vp_reviewer": "VP reviewer"}
+         "vp_author": "VP author", "vp_reviewer": "VP reviewer",
+         "failure_analyst": "Failure analyst", "failure_reviewer": "Failure skeptic"}
 
 STATUS_COLOR = {"running": "#3b82f6", "waiting": "#f59e0b", "blocked": "#ef4444",
                 "failed": "#e11d48", "done": "#10b981", "idle": "#94a3b8",
@@ -53,12 +54,14 @@ STATUS_COLOR = {"running": "#3b82f6", "waiting": "#f59e0b", "blocked": "#ef4444"
 KIND_GROUPS = [
     ("Review", [("notes", "#f59e0b"), ("approve", "#10b981"), ("answers", "#0ea5e9")]),
     ("Discussion", [("merge", "#8b5cf6"), ("confirm", "#a78bfa")]),
-    ("Flow", [("handoff", "#6366f1"), ("input", "#94a3b8"), ("holes", "#f97316")]),
+    ("Flow", [("handoff", "#6366f1"), ("input", "#94a3b8"), ("holes", "#f97316"),
+              ("failure", "#fb7185"), ("verdict", "#0891b2")]),
     ("Requests", [("change_request", "#14b8a6"), ("cr_answer", "#2dd4bf"),
                   ("rule_change", "#a855f7"), ("fact_problem", "#64748b")]),
     ("You", [("question", "#ec4899"), ("answer", "#f472b6"), ("gate", "#e11d48"),
              ("decision", "#be123c")]),
-    ("Alerts", [("escalation", "#ef4444"), ("finding", "#dc2626"), ("ownership", "#b91c1c")]),
+    ("Alerts", [("escalation", "#ef4444"), ("finding", "#dc2626"), ("ownership", "#b91c1c"),
+                ("dut_bug", "#9f1239")]),
 ]
 KIND_COLOR = {k: c for _g, kinds in KIND_GROUPS for k, c in kinds}
 
@@ -182,7 +185,8 @@ def _role_stages():
     for sid, author, _task, reviewers, _two in pipeline.STAGES:
         for r in ([author] if author else []) + reviewers:
             out.setdefault(r, []).append(sid)
-    out.setdefault("debug_runner", []).extend(["debug", "closure"])
+    for r in ("debug_runner", "failure_analyst", "failure_reviewer"):
+        out.setdefault(r, []).extend(["debug", "closure"])
     return out
 
 

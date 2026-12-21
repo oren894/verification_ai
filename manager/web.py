@@ -158,7 +158,7 @@ NAV = [
     ("Documents", [("/doc?name=spec", "Verification spec"), ("/doc?name=al", "Attribute list"),
                    ("/doc?name=vp", "Verification plan"), ("/doc?name=spec_questions", "Questions"),
                    ("/doc?name=decisions", "Decisions")]),
-    ("Review", [("/reviews", "Reviews"), ("/supervision", "Supervisor")]),
+    ("Review", [("/reviews", "Reviews"), ("/bugs", "RTL bugs"), ("/supervision", "Supervisor")]),
     ("Setup", [("/rules", "Rules"), ("/runs", "Agent runs")]),
 ]
 LIVE_NAV = tuple(item for _g, items in NAV for item in items)  # kept for callers
@@ -169,7 +169,12 @@ def _waiting_count(project, state):
     open_q = sum(1 for q in state.d["questions"] if q["answer"] is None and not q["blocking"])
     if state.d.get("rules_confirmed") != project.rules_fingerprint():
         n += 1
+    n += sum(1 for b in state.d.get("bugs", []) if b["status"] == "suspected" and not b.get("blocking"))
     return n, open_q
+
+
+def _bugs_waiting(state):
+    return sum(1 for b in state.d.get("bugs", []) if b["status"] == "suspected")
 
 
 def _side(active, project=None, state=None, nav=None, static=False):
@@ -187,7 +192,9 @@ def _side(active, project=None, state=None, nav=None, static=False):
             state = None
     if project is not None and state is not None:
         n, q = _waiting_count(project, state)
-        counts = {"/": n, "#progress": n, "/doc?name=spec_questions": q, "#questions": q}
+        nb = _bugs_waiting(state)
+        counts = {"/": n, "#progress": n, "/doc?name=spec_questions": q, "#questions": q,
+                  "/bugs": nb, "#bugs": nb}
     out = brand
     for group, items in (nav or NAV):
         out += f"<div class='navg'>{group}</div>"
@@ -389,6 +396,9 @@ def waiting(project, state, static=False):
         items = state.blockers()
         if state.d.get("rules_confirmed") != project.rules_fingerprint():
             items.insert(0, "rules not confirmed: vmanager.py rules list / rules confirm")
+        items += [f"{b['id']} suspected RTL bug: {b['title']}\n      decide with: vmanager.py bug {b['id']} "
+                  f"confirm | reject \"why\"  (report {b.get('report', '')})"
+                  for b in state.d.get("bugs", []) if b["status"] == "suspected" and not b.get("blocking")]
         if not items:
             return empty("Nothing waits for you", "The run can go on by itself.")
         return "".join(f"<div class='card alert'><pre style='background:#fff;color:#0f172a;border:0;padding:0;margin:0'>"
@@ -414,6 +424,9 @@ def waiting(project, state, static=False):
     for q in state.d["questions"]:
         if q["answer"] is None:
             cards.append(question_card(q))
+    for b in state.d.get("bugs", []):
+        if b["status"] == "suspected":
+            cards.append(bug_card(b, compact=True))
     for e in state.d["escalations"]:
         if e["status"] == "open":
             cards.append(
@@ -437,6 +450,70 @@ def waiting(project, state, static=False):
                                         ("note", "text", "Why not")], "Reject", secondary=True)
                 + "</div></div>")
     return "".join(cards) or empty("Nothing waits for you", "The run can go on by itself.")
+
+
+BUG_CHIP = {"suspected": "red", "confirmed": "amber", "retest": "blue", "closed": "green",
+            "rejected": "gray"}
+BUG_TEXT = {"suspected": "suspected — waits for you", "confirmed": "confirmed · with the designer",
+            "retest": "fixed · retest pending", "closed": "closed · retest passed",
+            "rejected": "not a bug"}
+
+
+def bug_card(b, compact=False, static=False):
+    """One RTL bug: what goes wrong, how to reproduce, why it is not the environment, your decision."""
+    kv = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in (
+        ("Expected", _inline(b.get("expected") or "—")), ("Observed", _inline(b.get("observed") or "—")),
+        ("Spec", _inline(b.get("spec_ref") or "—")),
+        ("AL IDs", " ".join(f"<span class='id'>{html.escape(a)}</span>" for a in b.get("al_ids") or []) or "—"),
+        ("First error", f"<code>{html.escape(b.get('first_error', ''))}</code>"),
+        ("Failing runs", f"{len(b['runs'])}: " + ", ".join(html.escape(r) for r in b["runs"][:6])
+         + (" …" if len(b["runs"]) > 6 else ""))))
+    detail = (f"<details><summary>Reproduce, evidence and the independent check</summary>"
+              f"<pre>{html.escape(b.get('repro') or '')}</pre>"
+              f"<p><b>Why not the environment.</b> {_inline(b.get('why_not_env') or '—')}</p>"
+              f"<p><b>Evidence.</b> {_inline(b.get('evidence') or '—')}</p>"
+              f"<p><b>Reviewer (tried to prove it wrong).</b> {_inline(b.get('review') or '—')}</p>"
+              + (f"<p><b>History.</b><br>{'<br>'.join(html.escape(h) for h in b['history'])}</p>"
+                 if b.get("history") else "")
+              + f"<p class='muted small'>Report for the designer: <code>{html.escape(b.get('report', ''))}</code></p>"
+              "</details>")
+    actions = ""
+    if static:
+        actions = (f"<p class='muted small'>Decide with <code>vmanager.py bug {b['id']} confirm</code> · "
+                   f"<code>reject \"why\"</code> · <code>fixed</code></p>")
+    elif b["status"] == "suspected":
+        actions = ("<div class='actions'>"
+                   + form("/bug", [("id", "hidden", b["id"]), ("action", "hidden", "confirm"),
+                                   ("note", "text", "Note (optional)")], "✓ Real bug: send to the designer")
+                   + form("/bug", [("id", "hidden", b["id"]), ("action", "hidden", "reject"),
+                                   ("note", "textarea", "Why it is not an RTL bug (goes to the analyst)")],
+                          "Not a bug", secondary=True) + "</div>")
+    elif b["status"] == "confirmed":
+        actions = ("<div class='actions'>" + form("/bug", [("id", "hidden", b["id"]), ("action", "hidden", "fixed"),
+                                                           ("note", "text", "RTL version / note")],
+                                                  "The designer fixed it: retest") + "</div>")
+    cls = "card alert" if b["status"] == "suspected" else "card"
+    return (f"<div class='{cls}' id='{b['id']}'><div class='card-h'><h3>{b['id']} · {_inline(b['title'])}</h3>"
+            f"{chip(BUG_TEXT.get(b['status'], b['status']), BUG_CHIP.get(b['status'], 'gray'))}</div>"
+            f"<dl class='kv'>{kv}</dl>{detail}{actions}</div>")
+
+
+def bugs_page(state, project=None, static=False):
+    bugs = state.d.get("bugs", [])
+    body = header("RTL bugs", "Failures the failure analyst traced to the design, each challenged by a "
+                  "skeptic before it reached you. Confirm to send to the designer; tests failing on a "
+                  "known bug do not stop the run.", "Review")
+    if not bugs:
+        return page("RTL bugs", body + empty("No RTL bugs", "Failing tests are analysed first; only claims "
+                                             "that survive the reviewer appear here."),
+                    active="/bugs", project=project, state=state)
+    order = {"suspected": 0, "confirmed": 1, "retest": 2, "closed": 3, "rejected": 4}
+    counts = {k: sum(1 for b in bugs if b["status"] == k) for k in order}
+    stats = "".join(f"<div class='stat'><div class='k'>{k}</div><div class='v'>{counts[k]}</div></div>"
+                    for k in ("suspected", "confirmed", "retest", "closed"))
+    body += f"<div class='stats'>{stats}</div>"
+    body += "".join(bug_card(b, static=static) for b in sorted(bugs, key=lambda b: (order.get(b["status"], 9), b["id"])))
+    return page("RTL bugs", body, active="/bugs", project=project, state=state)
 
 
 def question_card(q):
@@ -684,6 +761,7 @@ def write_static(project, state):
         ("questions", "Questions", _main(doc_page(project, "spec_questions"))),
         ("decisions", "Decisions", _main(doc_page(project, "decisions"))),
         ("reviews", "Reviews", _main(reviews_page(state, project))),
+        ("bugs", "RTL bugs", _main(bugs_page(state, project, static=True))),
         ("supervision", "Supervisor", _main(supervision_page(state, project))),
         ("runs", "Agent runs", _main(runs_page(project, state))),
     ]
@@ -844,6 +922,8 @@ def make_handler(project_root, commands, gate=None):
                 self._send(page("Agents", header("Agents", "Who works now and what they say to each other.", "Overview")
                                 + agents_view.fragment(project, state, reload_s=5, src='/agents?frag=1'),
                                 active="/agents", project=project, state=state, live=0))
+            elif url.path == "/bugs":
+                self._send(bugs_page(state, project))
             elif url.path == "/supervision":
                 self._send(supervision_page(state, project))
             elif url.path.startswith("/site/"):

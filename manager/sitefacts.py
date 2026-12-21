@@ -203,7 +203,9 @@ def collect(project, state):
         waived = any("waived" in " ".join(r["cells"]).lower() for r in vp.get(aid, []))
         implemented, checked, kinds = status_for(aid, t, cov, waived)
         c = cov["per_id"].get(aid) or cov["holes"].get(aid) or {}
-        attributes.append(dict(row, implemented=implemented, checked=checked,
+        bug_ids = [b["id"] for b in state.d.get("bugs", [])
+                   if aid in (b.get("al_ids") or []) and b["status"] in ("suspected", "confirmed", "retest")]
+        attributes.append(dict(row, implemented=implemented, checked=checked, open_bugs=bug_ids,
                                evidence_kinds=kinds, evidence=t,
                                coverage_percent=c.get("percent"),
                                coverage_detail=c.get("detail", ""),
@@ -254,7 +256,14 @@ def collect(project, state):
                                              "blocking", "answer", "from_role", "category",
                                              "severity", "issue", "why", "options", "recommended")}
                       for q in state.d["questions"]],
+        "bugs": [{k: b.get(k) for k in ("id", "title", "status", "al_ids", "spec_ref", "expected",
+                                         "observed", "first_error", "runs", "repro", "report", "found")}
+                 for b in state.d.get("bugs", [])],
         "status_legend": {
+            "bug": {"suspected": "RTL bug claim upheld by the reviewer, waiting for the engineer",
+                    "confirmed": "the engineer confirmed it; with the designer",
+                    "retest": "the designer fixed it; retest pending",
+                    "closed": "retest passed", "rejected": "the engineer said it is not an RTL bug"},
             "implemented": {"yes": "a coverpoint and other code name the ID",
                             "partial": "code names the ID, but no coverpoint does",
                             "no": "no `AL:` tag in sv/ names the ID"},

@@ -65,6 +65,12 @@ DEFAULT_RULES = {
                                 "answers opened; after max_rounds question rounds it asks nothing more.",
                        "max_rounds": 4, "max_questions_per_round": 15, "max_gaps": 80,
                        "blocking_severities": ["critical", "major"]},
+    "dut_bugs":       {"enabled": True, "kind": "enforced",
+                       "about": "Failing tests: the failure_analyst finds whose bug it is (environment, "
+                                "RTL, spec); every RTL-bug claim is challenged by the failure_reviewer; "
+                                "upheld ones become bug reports (reports/bugs/) for you to confirm and "
+                                "send to the designer. Tests failing on a known bug do not stop the run.",
+                       "challenge": True, "pause_on_new": False, "max_disputes": 2},
     "run_limits":     {"enabled": True, "kind": "enforced",
                        "about": "What agents may run and how much: set once when the project starts, "
                                 "enforced by vai_sim on every call (a refused call tells the agent why). "

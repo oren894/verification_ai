@@ -526,6 +526,162 @@ def spec_stage(project, state):
 # ---------------------------------------------------------------------------
 # Debug and coverage closure
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Failing tests: analysis, the skeptic, and the DUT bug list
+# ---------------------------------------------------------------------------
+BUG_OPEN = ("suspected", "confirmed", "retest")
+TRIAGE_TASK = ("Task `triage`, {stage} iteration {it}: find why each of these failures happened and "
+               "whose fix it is (see your role). The RTL is hidden: work from the spec, the "
+               "environment and the logs.")
+CHALLENGE_TASK = ("Task `challenge`: the failure analyst claims these failures are RTL bugs. Try to "
+                  "prove each claim wrong (see your role); uphold only what survives.")
+
+
+def _signature(text):
+    t = re.sub(r"0x[0-9a-f]+|\b[0-9]+\b|@\s*[0-9.]+\s*[a-z]*", "#", (text or "").lower())
+    return re.sub(r"\s+", " ", t).strip()[:300]
+
+
+def match_bug(state, failure, statuses=BUG_OPEN):
+    """The bug a failure belongs to: the same first error (numbers and times aside)."""
+    import difflib
+    sig = _signature(failure.get("first_error"))
+    for b in state.d["bugs"]:
+        if b["status"] in statuses and any(
+                difflib.SequenceMatcher(None, sig, s).ratio() > 0.85 for s in b.get("signatures", [])):
+            return b
+    return None
+
+
+def _runs_of(f):
+    return [f"{f['test']}:{f['seed']}"] + list(f.get("also_seen_in") or [])
+
+
+def write_bug_report(project, bug):
+    path = project.path("reports", "bugs", f"{bug['id']}.md")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    lines = [f"# {bug['id']} — {bug['title']}", "",
+             f"Status: **{bug['status']}** · found {bug['found']} in stage {bug['stage']} · "
+             f"confidence {bug.get('confidence', '?')}", "",
+             "## What goes wrong", "",
+             f"- **Expected** (per spec): {bug['expected']}",
+             f"- **Observed** at the DUT's ports: {bug['observed']}",
+             f"- **Spec**: {bug['spec_ref']}",
+             f"- **AL IDs**: {', '.join(bug.get('al_ids') or []) or '—'}",
+             f"- **First error**: `{bug['first_error']}`", "",
+             "## Reproduce", "", f"```\n{bug['repro']}\n```", "",
+             "Failing runs: " + ", ".join(f"`{r}`" for r in bug["runs"]), "",
+             "## Why this is not the environment", "", bug.get("why_not_env") or "—", "",
+             "## Evidence", "", bug.get("evidence") or "—", "",
+             "## Independent check", "", bug.get("review") or "—", ""]
+    if bug.get("history"):
+        lines += ["## History", ""] + [f"- {h}" for h in bug["history"]] + [""]
+    lines += ["_Found black-box: the verification team never saw the RTL._", ""]
+    with open(path, "w") as f:
+        f.write("\n".join(lines))
+    return path
+
+
+def add_bug(project, state, stage_id, failure, verdict, review, blocking):
+    bug = {"id": f"B{len(state.d['bugs']) + 1}", "status": "suspected", "stage": stage_id,
+           "title": verdict.get("title") or failure["first_error"][:80],
+           "found": time.strftime("%Y-%m-%d %H:%M"), "runs": _runs_of(failure),
+           "signatures": [_signature(failure["first_error"])],
+           "first_error": failure["first_error"], "log": failure.get("log", ""),
+           "blocking": bool(blocking), "history": []}
+    for k in ("expected", "observed", "spec_ref", "al_ids", "evidence", "why_not_env", "repro",
+              "confidence"):
+        bug[k] = verdict.get(k, "")
+    bug["review"] = review
+    state.d["bugs"].append(bug)
+    bug["report"] = os.path.relpath(write_bug_report(project, bug), project.root)
+    state.add_event("failure_analyst", "human", "dut_bug",
+                    f"{bug['id']} suspected RTL bug: {bug['title']} (report {bug['report']})",
+                    stage=stage_id.split("_")[0], ref=bug["id"])
+    state.save()
+    return bug
+
+
+def triage(project, state, stage_id, it, failures):
+    """New failures → failure_analyst → (RTL-bug claims) → failure_reviewer → bug list.
+
+    Returns what the analyst needs run next (for the next debug iteration)."""
+    rule = project.rule("dut_bugs")
+    st = state.stage(stage_id)
+    new = []
+    for f in failures:
+        b = match_bug(state, f)
+        if b:
+            added = [r for r in _runs_of(f) if r not in b["runs"]]
+            b["runs"] += added
+            if added:
+                write_bug_report(project, b)
+            continue
+        new.append(f)
+    if not new:
+        return []
+    disputes = st.setdefault("disputes", {})
+    payload = {
+        "iteration": it, "failures": new,
+        "known_bugs": [{k: b[k] for k in ("id", "title", "first_error", "status")}
+                       for b in state.d["bugs"] if b["status"] in BUG_OPEN],
+        "rejected_claims": [{"id": b["id"], "title": b["title"], "first_error": b["first_error"],
+                             "engineer_says": b.get("human_reason", "")}
+                            for b in state.d["bugs"] if b["status"] == "rejected"],
+        "disputes": [d for sig, ds in disputes.items() for d in ds
+                     if any(_signature(f["first_error"]) == sig for f in new)],
+    }
+    for f in new:
+        state.add_event("debug_runner", "failure_analyst", "failure",
+                        f"{f['id']} {f['test']}:{f['seed']}: {f['first_error'][:160]}", stage=stage_id)
+    answer = call(project, state, "failure_analyst", TRIAGE_TASK.format(stage=stage_id, it=it),
+                  "triage", payload, label=f"{stage_id}:triage{it}")
+    by_id = {f["id"]: f for f in new}
+    requests, claims = [], []
+    for v in answer.get("verdicts", []):
+        f = by_id.get(v["failure_id"])
+        if f is None:
+            continue
+        if v["verdict"] == "dut_bug":
+            claims.append(v)
+        elif v["verdict"] == "needs_more_info":
+            requests.append({"failure": f["id"], "test": f["test"], "seed": f["seed"],
+                             "run": v.get("next_step", "")})
+        state.add_event("failure_analyst", v.get("owner_role") or "debug_runner"
+                        if v["verdict"] == "env_bug" else "human" if v["verdict"] == "spec_ambiguity"
+                        else "debug_runner", "verdict",
+                        f"{f['id']}: {v['verdict']} — {v.get('title', '')}", stage=stage_id)
+    results = {}
+    if claims and rule.get("challenge", True):
+        ch = call(project, state, "failure_reviewer", CHALLENGE_TASK, "challenge",
+                  {"claims": claims}, label=f"{stage_id}:challenge{it}")
+        results = {r["failure_id"]: r for r in ch.get("results", [])}
+    for v in claims:
+        f = by_id[v["failure_id"]]
+        r = results.get(v["failure_id"], {"upheld": True, "reason": "not challenged (rule dut_bugs)",
+                                          "alternative_cause": ""})
+        if r.get("upheld"):
+            state.add_event("failure_reviewer", "failure_analyst", "approve",
+                            f"{f['id']}: RTL bug claim upheld — {r.get('reason', '')[:160]}", stage=stage_id)
+            add_bug(project, state, stage_id, f, v, r.get("reason", ""), rule.get("pause_on_new", False))
+            continue
+        sig = _signature(f["first_error"])
+        ds = disputes.setdefault(sig, [])
+        ds.append({"failure": f["id"], "claim": v.get("title", ""), "why_not_env": v.get("why_not_env", ""),
+                   "reviewer": r.get("reason", ""), "alternative_cause": r.get("alternative_cause", "")})
+        state.add_event("failure_reviewer", "failure_analyst", "notes",
+                        f"{f['id']}: not an RTL bug — {r.get('alternative_cause') or r.get('reason', '')}"[:220],
+                        stage=stage_id)
+        state.save()
+        if len(ds) >= int(rule.get("max_disputes", 2)):
+            escalate(project, state, stage_id,
+                     f"{f['id']} ({f['test']}): the failure analyst says RTL bug, the reviewer says "
+                     f"environment, {len(ds)} times — your call",
+                     {"failure": f, "disputes": ds})
+    state.save()
+    return requests
+
+
 def debug_stage(project, state, stage_id="debug"):
     st = state.stage(stage_id)
     st["status"] = "in_progress"
@@ -533,22 +689,56 @@ def debug_stage(project, state, stage_id="debug"):
     while st.get("iteration", 0) < limit:
         check_pause(state)
         it = st.get("iteration", 0) + 1
+        retest = [b for b in state.d["bugs"] if b["status"] == "retest"]
         state.add_event("environment_author", "debug_runner", "input",
                         f"{stage_id} {it}: environment to run", stage=stage_id)
+        payload = {"iteration": it,
+                   "known_bugs": [{k: b[k] for k in ("id", "title", "first_error", "runs")}
+                                  for b in state.d["bugs"] if b["status"] in BUG_OPEN],
+                   "retest": [{"bug": b["id"], "runs": b["runs"]} for b in retest],
+                   "requests": st.pop("requests", [])}
         answer = call(project, state, "debug_runner",
                       f"Task `debug`, iteration {it}. Smoke test: "
                       f"{project.cfg.get('smoke_test') or 'as named in the VP'}.",
-                      "debug", {"iteration": it}, label=f"{stage_id}:{it}")
+                      "debug", payload, label=f"{stage_id}:{it}")
+        failures = answer.get("failures", [])
         st["iteration"] = it
-        st["last"] = {"status": answer["status"], "dut_bugs": answer.get("dut_bugs", [])}
+        st["last"] = {"status": answer["status"], "failures": len(failures)}
+        for b in retest:  # the designer said fixed: closed when no failure of it is left
+            if any(match_bug(state, f, ("retest",)) is b for f in failures):
+                b["status"] = "confirmed"
+                b["history"].append(f"{time.strftime('%Y-%m-%d %H:%M')}: still fails after the fix")
+                state.add_event("debug_runner", "human", "dut_bug", f"{b['id']} still fails after the fix",
+                                stage=stage_id, ref=b["id"])
+            else:
+                b["status"] = "closed"
+                b["history"].append(f"{time.strftime('%Y-%m-%d %H:%M')}: retest passed, closed")
+                state.add_event("debug_runner", "human", "dut_bug", f"{b['id']} retest passed: closed",
+                                stage=stage_id, ref=b["id"])
+            write_bug_report(project, b)
         state.save()
-        if answer["status"] == "clean":
+        if answer["status"] == "blocked":
+            escalate(project, state, stage_id, "debug blocked (infrastructure?)", answer)
+        if answer["status"] == "clean" and not failures:
             st["status"] = "done"
             state.save()
             return
-        if answer["status"] == "blocked":
-            escalate(project, state, stage_id, "debug blocked (infrastructure?)", answer)
-        drain_change_requests(project, state, stage_id)
+        drain_change_requests(project, state, stage_id)  # compile errors
+        if failures:
+            st["requests"] = triage(project, state, stage_id, it, failures)
+            known = [f for f in failures if match_bug(state, f)]
+            if len(known) == len(failures):
+                ids = sorted({match_bug(state, f)["id"] for f in known})
+                st["status"] = "done"
+                st["known_failures"] = [{"run": r, "bug": match_bug(state, f)["id"]}
+                                        for f in known for r in _runs_of(f)]
+                state.add_event("manager", "human", "note",
+                                f"{stage_id}: every failure left is a known RTL bug ({', '.join(ids)}); "
+                                f"moving on", stage=stage_id.split("_")[0])
+                state.save()
+                check_pause(state)  # a new suspected bug waits for you when dut_bugs.pause_on_new
+                return
+            drain_change_requests(project, state, stage_id)  # the analyst's env fixes
     escalate(project, state, stage_id, f"still failing after {limit} debug iterations", st.get("last"))
 
 

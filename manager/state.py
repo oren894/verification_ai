@@ -20,7 +20,8 @@ class State:
         for key, default in (("stages", {}), ("gates", {}), ("questions", []),
                              ("change_requests", []), ("rule_changes", []),
                              ("escalations", []), ("cost_usd", 0.0), ("runs", 0),
-                             ("rules_confirmed", None), ("events", []), ("active", None)):
+                             ("rules_confirmed", None), ("events", []), ("active", None),
+                             ("bugs", [])):
             self.d.setdefault(key, default)
 
     def save(self):
@@ -109,6 +110,10 @@ class State:
                            f"'{rc['rule_id']}': {rc['proposed_change']} (reason: {rc['reason']})"
                            f"\n      change it with `vmanager.py rules ...` if you agree, then: "
                            f"vmanager.py rule-change {rc['id']} applied|rejected \"note\"")
+        for b in self.d["bugs"]:
+            if b["status"] == "suspected" and b.get("blocking"):
+                out.append(f"{b['id']} suspected RTL bug: {b['title']}  (report {b.get('report', '')})"
+                           f"\n      decide with: vmanager.py bug {b['id']} confirm | reject \"why\"")
         for e in self.d["escalations"]:
             if e["status"] == "open":
                 out.append(f"{e['id']} escalation in stage {e['stage']}: {e['what']}"
