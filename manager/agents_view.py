@@ -32,6 +32,7 @@ POS = {
     "sva_author": (1280, 250), "sva_reviewer": (1280, 400),
     "debug_runner": (1450, 215), "failure_analyst": (1450, 325), "failure_reviewer": (1450, 435),
     "supervisor": (690, 555), "manager": (930, 555), "site_author": (1170, 555),
+    "question_writer": (1060, 60),
 }
 LANES = [("Spec", 15, 150), ("AL", 180, 250), ("VP", 435, 150), ("Build", 610, 735), ("Debug & closure", 1370, 170)]
 NODE_W, NODE_H = 112, 44
@@ -45,7 +46,8 @@ LABEL = {"spec_analyst": "Spec analyst", "spec_reviewer": "Spec reviewer", "huma
          "sva_author": "SVA", "sva_reviewer": "SVA reviewer", "debug_runner": "Run & debug",
          "supervisor": "Supervisor", "site_author": "Site", "al_author": "AL author",
          "vp_author": "VP author", "vp_reviewer": "VP reviewer",
-         "failure_analyst": "Failure analyst", "failure_reviewer": "Failure skeptic"}
+         "failure_analyst": "Failure analyst", "failure_reviewer": "Failure skeptic",
+         "question_writer": "Question writer"}
 
 STATUS_COLOR = {"running": "#3b82f6", "waiting": "#f59e0b", "blocked": "#ef4444",
                 "failed": "#e11d48", "done": "#10b981", "idle": "#94a3b8",
@@ -219,7 +221,7 @@ def statuses(project, state):
             out[role] = ("done", f"last: {lr['label']} {lr['t'][11:]}")
         else:
             out[role] = ("idle", "not run yet")
-    for role in ("supervisor", "site_author"):
+    for role in ("supervisor", "site_author", "question_writer"):
         lr = last.get(role)
         if active.get("role") == role:
             out[role] = ("running", f"{active['label']}")

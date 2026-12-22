@@ -106,6 +106,33 @@ as the binding spec, with the source documents as background.
 `spec_analysis` (`max_rounds`, `max_questions_per_round`, `max_gaps`,
 `blocking_severities`); off = start from the AL as before.
 
+### Questions in plain words — the question_writer
+
+Agents write questions for themselves: short, full of section numbers and
+jargon. Before any question reaches you, the `question_writer` agent reads the
+spec around it and rewrites it so it can be answered without opening the
+spec:
+
+- a short **title** and the question **in plain words**;
+- **background**: what this part of the block does, the signals involved, and
+  exactly what the spec leaves open;
+- the **spec quote** it is about (both places when they disagree);
+- a concrete **example** with values and cycles;
+- **why it matters** for verification;
+- **each option** with what the design would do and what we would check (the
+  options keep their order and meaning; a question without options gets 2–4);
+- the **recommendation** with its reason and source;
+- the **terms** used, and a note if the spec seems to answer it after all.
+
+The agent's original question stays under it (dashboard: "Original question";
+`docs/spec_questions.md`, which the manager now rewrites from the state).
+`status` prints the plain version. The writer explains, never answers; if it
+fails, the question is shown as asked and the run goes on. Rule
+`question_writer`: `language` (default English; e.g. `rules set
+question_writer language=Hebrew`, names stay as in the spec),
+`include_self_answered` (also explain the answers agents gave themselves),
+`batch_size`.
+
 ### Self-answer mode (default)
 
 Rule `spec_analysis.self_answer` (on by default): the spec analysis runs

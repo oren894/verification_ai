@@ -277,6 +277,27 @@ coverage. Requirements the owner set:
   non-blocking question answered). At a pause this cannot happen, because the
   runner reloads the state before going on.
 
+## Added: question_writer — every question in plain words
+
+- New read-only role `question_writer` (`agents/question_writer.md`, schema
+  `clarify`): for each question that reaches the engineer, a title, the
+  question in plain words, background, spec quote, example, why it matters,
+  each option explained (same order and meaning; options added when there were
+  none), recommendation with reason, terms, "maybe answered in the spec".
+- Called after any agent call that asked questions, after each spec batch,
+  and at the start of `run` for older unexplained questions; in batches
+  (`batch_size`). A failure never stops the run (question shown as asked).
+- `docs/spec_questions.md` is now rewritten from the state (plain version
+  first, the original under it, the answer); dashboard question card and
+  `status` show the plain version; answering by option number still records
+  the original option. The diagram has a "Question writer" node.
+- Fixed on the way: with the question writer off, the questions file was not
+  written.
+- Tests: `tests/test_questions.py` (7; fake claude): explained before the
+  pause, doc / CLI / card content, answer by number, writer failure, wrong
+  option count, writer off, self-answered explained. 32 tests in all pass.
+  Not tested with the real agent on a real spec (quality of the explanations).
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

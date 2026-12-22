@@ -73,6 +73,15 @@ DEFAULT_RULES = {
                                             "still change any answer (vmanager.py answer Qn). The AL "
                                             "must cite every answered question (Qn), and the manager "
                                             "sends back the AL until it does."},
+    "question_writer": {"enabled": True, "kind": "enforced",
+                        "about": "Every question that reaches you is first rewritten by the question_writer "
+                                 "for someone who knows the block but not every line of the spec: what this "
+                                 "part does, the spec quote, a concrete example, each option with what it "
+                                 "means for the design and for verification, and a recommendation with its "
+                                 "reason. The technical original is kept under it. language: the language "
+                                 "of the explanations (signal and register names stay as in the spec). "
+                                 "include_self_answered: also explain the answers agents gave themselves.",
+                        "language": "English", "include_self_answered": True, "batch_size": 12},
     "dut_bugs":       {"enabled": True, "kind": "enforced",
                        "about": "Failing tests: the failure_analyst finds whose bug it is (environment, "
                                 "RTL, spec); every RTL-bug claim is challenged by the failure_reviewer; "

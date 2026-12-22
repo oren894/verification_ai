@@ -320,5 +320,16 @@
       "env"
     ],
     "owns": []
+  },
+  "question_writer": {
+    "prompt": "agents/question_writer.md",
+    "access": "read",
+    "inputs": [
+      "specs",
+      "spec_answers",
+      "derived_spec",
+      "al"
+    ],
+    "owns": []
   }
 }

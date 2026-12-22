@@ -445,10 +445,15 @@ def cmd_status(project, state, _args):
     open_cr = [c for c in state.d["change_requests"] if c["status"] in ("open", "escalated")]
     print(f"\nOpen spec questions: {len(open_q)}  (docs/spec_questions.md)")
     for q in open_q:
+        c = q.get("clear") or {}
         print(f"  {q['id']} [{q.get('severity') or ('blocking' if q['blocking'] else 'open')}] "
-              f"{q['question']}")
+              + (f"{c.get('title')}: {c['plain_question']}" if c else q["question"]))
+        if c.get("example"):
+            print(f"       example: {c['example']}")
         for i, o in enumerate(q.get("options") or [], 1):
-            print(f"       {i}. {o}")
+            e = (c.get("options") or [])[i - 1] if i - 1 < len(c.get("options") or []) else None
+            print(f"       {i}. {e['text'] + ' — ' + e['meaning'] if e else o}"
+                  + ("   <- recommended" if c.get("recommended_option") == i else ""))
         if q.get("recommended"):
             print(f"       recommended: {q['recommended']}   (vmanager.py answer {q['id']} ok)")
     print(f"Open change requests: {len(open_cr)}")
@@ -557,6 +562,7 @@ def cmd_answer(project, state, args):
         q["changed_from"] = old
         _reopen_for_answer(state, q, old)
     state.save()
+    pipeline.write_questions_doc(project, state)
     pipeline._append(project.path("docs", "spec_answers.md"),
                      f"## {q['id']}\n\n- Question: {q['question']}\n- Spec ref: {q.get('spec_ref') or q.get('where', '')}\n"
                      f"- **Answer:** {args.text}\n")

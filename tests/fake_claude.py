@@ -31,6 +31,51 @@ def out(o):
     sys.exit(0)
 
 
+m = re.search(r"```json\n(.*)\n```", prompt, re.S)
+payload = json.loads(m.group(1)) if m else {}
+
+if "gaps" in props:                       # spec_analyst: three gaps in the sweep, then nothing
+    os.makedirs("docs/spec", exist_ok=True)
+    with open("docs/spec/ctr_verification_spec.md", "w") as f:
+        f.write("# CTR verification spec\n1. The block shall count when en=1. [src: 2.1]\n")
+    gaps = []
+    if payload.get("mode") == "sweep":
+        gaps = [dict(category="corner_case", severity="major", where="MAS 2.1 / Table 3",
+                     issue="wr_en while FULL is not defined", why_it_matters="model cannot predict",
+                     question="FULL&&wr_en: drop or ERR?", options=["drop, no ERR", "drop and set ERR", "overwrite oldest"],
+                     recommended="drop and set ERR"),
+                dict(category="reset_and_init", severity="critical", where="MAS 5",
+                     issue="reset value of CNT not given", why_it_matters="first compare",
+                     question="CNT rst val?", options=["0", "0xFF"], recommended="0"),
+                dict(category="ambiguity", severity="minor", where="MAS 2.2",
+                     issue="wrap", why_it_matters="corner", question="wrap at 255?",
+                     options=["wrap to 0", "saturate"], recommended="wrap to 0")]
+    out(dict(summary="gaps", status="done", files_written=["docs/spec/ctr_verification_spec.md"], gaps=gaps,
+             answers_applied=[], coverage_of_source="all", **COMMON))
+
+if role == "question_writer":
+    if os.environ.get("FAKE_CLARIFY_FAIL"):
+        print(json.dumps({"is_error": True, "subtype": "error_during_execution", "result": "boom"}))
+        sys.exit(1)
+    qs = []
+    for q in payload["questions"]:
+        opts = q.get("options") or ["hold the value", "clear to 0"]
+        if os.environ.get("FAKE_CLARIFY_SHORT"):
+            opts = opts[:1]
+        rec = (opts.index(q["recommended"]) + 1) if q.get("recommended") in opts else 1
+        qs.append(dict(id=q["id"], title=f"Plain title {q['id']}",
+                       plain_question=f"In plain words, {q['question']} (explained)",
+                       background="The counter counts events. The spec does not say this case.",
+                       spec_quote='MAS 2.1: "The counter counts when en=1."',
+                       example="cycle 1: CNT=255, en=1; cycle 2: CNT=?",
+                       why_it_matters="The model cannot predict the value.",
+                       options=[dict(text=f"plain {o}", meaning=f"the design does {o}",
+                                     consequence=f"we check {o}") for o in opts],
+                       recommended_option=rec, recommendation_reason="Because the spec implies it.",
+                       terms=[dict(term="CNT", meaning="the count register")], maybe_answered_in_spec=""))
+    out(dict(summary="explained", questions=qs))
+
+
 if "merged_notes" in props:
     out(dict(summary="merged", merged_notes=[], dropped=[]))
 if "agree" in props:

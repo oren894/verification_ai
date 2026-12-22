@@ -89,19 +89,13 @@ def absorb(project, state, role_name, answer):
             continue
         item = state.add_question(role_name, q)
         if role_name in ("spec_analyst", "spec_reviewer") and self_answering(project):
-            _append(project.path("docs", "spec_questions.md"),
-                    f"## {item['id']} — from {role_name}, answered by itself\n\n"
-                    f"- Question: {q['question']}\n- Spec ref: {q['spec_ref']}\n"
-                    f"- **Answer ({role_name}):** {q['assumption']}\n")
             _record_self_answer(project, state, item, q["assumption"])
             continue
         state.add_event(role_name, "human", "question",
                         f"{item['id']}{' (BLOCKING)' if q['blocking'] else ''}: {q['question']}",
                         ref=item["id"])
-        _append(project.path("docs", "spec_questions.md"),
-                f"## {item['id']} ({'BLOCKING' if q['blocking'] else 'open'}) — from {role_name}\n\n"
-                f"- Question: {q['question']}\n- Spec ref: {q['spec_ref']}\n"
-                f"- Working assumption: {q['assumption']}\n")
+    if answer.get("spec_questions"):
+        write_questions_doc(project, state)
     for cr in answer.get("change_requests", []):
         item = state.add_change_request(role_name, cr)
         state.add_event(role_name, cr["owner_role"], "change_request",
@@ -176,6 +170,8 @@ def call(project, state, role_name, task, kind, payload=None, label=""):
         escalate(project, state, label or role_name,
                  f"supervisor {s.record['id']}: {s.record['summary']}", s.record)
     absorb(project, state, role_name, answer)
+    if answer.get("spec_questions"):
+        clarify_questions(project, state)
     return answer
 
 
@@ -193,10 +189,8 @@ def drain_change_requests(project, state, stage_id):
         for c in open_crs:
             if c["owner_role"] == "manager" or c["file"].replace("\\", "/").endswith(MANAGER_FILES):
                 # Manager-kept docs: record the request where humans read it, no owner run.
-                _append(project.path("docs", "spec_questions.md"),
-                        f"## Note from {c['from_role']} ({c['id']}) on {c['file']}\n\n"
-                        f"- {c['request']}\n- Reason: {c['reason']}\n")
                 c["status"], c["detail"] = "done", "recorded in docs/spec_questions.md"
+                write_questions_doc(project, state)
                 state.save()
                 continue
             owner = c["owner_role"]
@@ -569,6 +563,154 @@ def _duplicate(gap, known):
     return None
 
 
+# ---------------------------------------------------------------------------
+# Questions in plain words: the question_writer explains each one to the engineer
+# ---------------------------------------------------------------------------
+CLARIFY_TASK = ("Task `clarify`: rewrite each of these questions for the engineer, so it can be "
+                "understood and answered without opening the spec (see your role). Explain; never "
+                "answer and never change what a question asks.")
+_CLARIFY_FIELDS = ("id", "from_role", "question", "where", "spec_ref", "issue", "why", "options",
+                   "recommended", "assumption", "severity", "category", "blocking")
+
+
+def _clear_from(q, c):
+    """Take the writer's explanation; the options keep the original order and meaning."""
+    orig = list(q.get("options") or [])
+    opts = c.get("options") or []
+    if orig and len(opts) < len(orig):  # not one entry per option: keep the explanation, not the options
+        opts = []
+    if not orig and opts:
+        q["options"] = [o["text"] for o in opts]
+    elif len(opts) > len(orig):
+        q["options"] = orig + [o["text"] for o in opts[len(orig):]]
+    k = c.get("recommended_option") or 0
+    if q.get("recommended") and q.get("options"):
+        hit = [i for i, o in enumerate(q["options"], 1)
+               if o == q["recommended"] or q["recommended"].startswith(o) or o in q["recommended"]]
+        k = hit[0] if hit else k
+    elif q.get("options") and 1 <= k <= len(q["options"]):
+        q["recommended"] = q["options"][k - 1]
+    return {"title": c.get("title", ""), "plain_question": c.get("plain_question", ""),
+            "background": c.get("background", ""), "spec_quote": c.get("spec_quote", ""),
+            "example": c.get("example", ""), "why_it_matters": c.get("why_it_matters", ""),
+            "options": opts, "recommended_option": k if 1 <= k <= len(q.get("options") or []) else 0,
+            "recommendation_reason": c.get("recommendation_reason", ""),
+            "terms": c.get("terms") or [], "maybe_answered_in_spec": c.get("maybe_answered_in_spec", "")}
+
+
+def clarify_questions(project, state):
+    """Every question that will reach the engineer, explained by the question_writer first."""
+    rule = project.cfg["rules"].get("question_writer", {})
+    if not rule.get("enabled", True) or "question_writer" not in project.roles:
+        write_questions_doc(project, state)
+        return
+    todo = [q for q in state.d["questions"] if not q.get("clear") and not q.get("clear_failed")
+            and (q["answer"] is None or (q.get("self_answered") and rule.get("include_self_answered", True)))]
+    size = max(1, int(rule.get("batch_size", 12)))
+    for i in range(0, len(todo), size):
+        part = todo[i:i + size]
+        payload = {"language": rule.get("language", "English"),
+                   "questions": [dict({k: q.get(k) for k in _CLARIFY_FIELDS},
+                                      **({"answered_by_agent": q["answer"]} if q.get("self_answered") else {}))
+                                 for q in part]}
+        state.add_event("manager", "question_writer", "input",
+                        f"{len(part)} question(s) to explain: {', '.join(q['id'] for q in part)}")
+        try:
+            answer = _run_with_usage_retry(project, state, "question_writer", CLARIFY_TASK, "clarify",
+                                           payload, f"clarify:{part[0]['id']}")
+        except (AgentError, SupervisorStop) as e:   # never stop the run: the original stays
+            for q in part:
+                q["clear_failed"] = str(e)[:200]
+            state.add_event("manager", "human", "note",
+                            f"question_writer failed, questions shown as asked: {str(e)[:150]}")
+            state.save()
+            continue
+        by_id = {c.get("id"): c for c in answer.get("questions", [])}
+        for q in part:
+            c = by_id.get(q["id"])
+            if not c or not c.get("plain_question"):
+                q["clear_failed"] = "no explanation returned"
+                continue
+            q["clear"] = _clear_from(q, c)
+            state.add_event("question_writer", "human", "question",
+                            f"{q['id']} in plain words: {q['clear']['title'] or q['clear']['plain_question']}",
+                            ref=q["id"])
+        state.save()
+    write_questions_doc(project, state)
+
+
+def _md(text):
+    return str(text or "").replace("\n", " ").strip()
+
+
+def write_questions_doc(project, state):
+    """docs/spec_questions.md, rewritten from the state: plain words first, the original under it."""
+    lines = ["# Spec questions", "",
+             "Every question the agents asked. Each one first in plain words (written by the "
+             "question_writer), then the original as the agent asked it.", ""]
+    for q in state.d["questions"]:
+        c = q.get("clear") or {}
+        if q["answer"] is None:
+            status = "**waits for you**" + (" (blocking)" if q.get("blocking") else "")
+        elif q.get("self_answered"):
+            status = f"decided by {q['from_role']}, not yet confirmed by you"
+        else:
+            status = "answered by you"
+        lines += [f"## {q['id']} — {_md(c.get('title') or q['question'])[:120]}", "",
+                  f"*{status} · asked by {q['from_role']}"
+                  + (f" · {q['severity']}" if q.get("severity") else "") + "*", ""]
+        if c:
+            lines += [f"**In plain words:** {_md(c['plain_question'])}", ""]
+            if c.get("background"):
+                lines += [f"**Background:** {_md(c['background'])}", ""]
+            if c.get("spec_quote"):
+                lines += [f"> {_md(c['spec_quote'])}", ""]
+            if c.get("example"):
+                lines += [f"**Example:** {_md(c['example'])}", ""]
+            if c.get("why_it_matters"):
+                lines += [f"**Why it matters:** {_md(c['why_it_matters'])}", ""]
+        opts = q.get("options") or []
+        if opts:
+            lines.append("**Options:**")
+            lines.append("")
+            explained = c.get("options") or []
+            for i, o in enumerate(opts, 1):
+                e = explained[i - 1] if i - 1 < len(explained) else None
+                rec = " **(recommended)**" if c.get("recommended_option") == i or (
+                    not c and q.get("recommended") == o) else ""
+                if e:
+                    lines.append(f"{i}. **{_md(e['text'])}**{rec} — {_md(e['meaning'])} "
+                                 f"*For verification:* {_md(e['consequence'])}")
+                else:
+                    lines.append(f"{i}. {_md(o)}{rec}")
+            lines.append("")
+        if c.get("recommendation_reason"):
+            lines += [f"**Recommendation:** {_md(c['recommendation_reason'])}", ""]
+        elif q.get("recommended") and not opts:
+            lines += [f"**Recommendation:** {_md(q['recommended'])}", ""]
+        if c.get("maybe_answered_in_spec"):
+            lines += [f"**The spec may already answer it:** {_md(c['maybe_answered_in_spec'])}", ""]
+        if c.get("terms"):
+            lines += ["**Terms:** " + "; ".join(f"`{_md(t['term'])}`: {_md(t['meaning'])}" for t in c["terms"]), ""]
+        if q["answer"] is not None:
+            lines += [f"**Answer:** {_md(q['answer'])}", ""]
+        else:
+            lines += [f"Answer: `vmanager.py answer {q['id']} <option number | ok | your text>`", ""]
+        lines += [f"Original question ({q['from_role']}): {_md(q['question'])}"
+                  + (f" — where: {_md(q.get('where') or q.get('spec_ref'))}" if (q.get('where') or q.get('spec_ref')) else "")
+                  + (f" — gap: {_md(q['issue'])}" if q.get("issue") else "")
+                  + (f" — working assumption: {_md(q['assumption'])}" if q.get("assumption") and not opts else ""), ""]
+    notes = [c for c in state.d["change_requests"] if c.get("detail") == "recorded in docs/spec_questions.md"]
+    if notes:
+        lines += ["## Notes from agents", ""]
+        lines += [f"- {c['id']} from {c['from_role']} on {c['file']}: {_md(c['request'])} "
+                  f"(reason: {_md(c.get('reason'))})" for c in notes]
+        lines.append("")
+    os.makedirs(project.path("docs"), exist_ok=True)
+    with open(project.path("docs", "spec_questions.md"), "w") as f:
+        f.write("\n".join(lines))
+
+
 def _ask_gap(project, state, g, blocking):
     q = state.add_question("spec_analyst", {
         "question": g["question"], "spec_ref": g["where"], "where": g["where"],
@@ -576,12 +718,6 @@ def _ask_gap(project, state, g, blocking):
         "category": g["category"], "severity": g["severity"], "issue": g["issue"],
         "why": g["why_it_matters"], "options": g["options"],
         "recommended": g["recommended"]})
-    _append(project.path("docs", "spec_questions.md"),
-            f"## {q['id']} ({g['severity']}, {g['category']}) — from spec_analyst\n\n"
-            f"- Where: {g['where']}\n- Gap: {g['issue']}\n- Why it matters: {g['why_it_matters']}\n"
-            f"- Question: {g['question']}\n"
-            + "".join(f"  - Option {i}: {o}\n" for i, o in enumerate(g["options"], 1))
-            + f"- Recommended: {g['recommended']}\n")
     state.add_event("spec_analyst", "human", "question",
                     f"{q['id']} ({g['severity']}): {g['question']}", stage="spec", ref=q["id"])
 
@@ -612,13 +748,6 @@ def _self_answer_gap(project, state, g):
         "category": g["category"], "severity": g["severity"], "issue": g["issue"],
         "why": g["why_it_matters"], "options": g["options"],
         "recommended": g["recommended"]})
-    _append(project.path("docs", "spec_questions.md"),
-            f"## {q['id']} ({g['severity']}, {g['category']}) — from spec_analyst, answered by itself\n\n"
-            f"- Where: {g['where']}\n- Gap: {g['issue']}\n- Why it matters: {g['why_it_matters']}\n"
-            f"- Question: {g['question']}\n"
-            + "".join(f"  - Option {i}: {o}\n" for i, o in enumerate(g["options"], 1))
-            + f"- **Answer (spec_analyst):** {g['recommended']}\n"
-            f"- Change it with: `vmanager.py answer {q['id']} \"...\"`\n")
     _record_self_answer(project, state, q, g["recommended"])
 
 
@@ -680,6 +809,7 @@ def spec_stage(project, state):
             for g in queue[:batch]:
                 _ask_gap(project, state, g, blocking)
             del queue[:batch]
+            clarify_questions(project, state)
             if queue:
                 state.add_event("manager", "human", "note",
                                 f"{len(queue)} more spec question(s) queued for the next batch", stage="spec")
@@ -717,6 +847,7 @@ def spec_stage(project, state):
             for g in gaps:
                 _self_answer_gap(project, state, g)
             if gaps:
+                clarify_questions(project, state)
                 state.add_event("manager", "human", "note",
                                 f"round {rnd}: {len(gaps)} question(s) answered by the spec_analyst "
                                 f"itself (docs/spec_answers.md); change any with vmanager.py answer",
@@ -1161,6 +1292,9 @@ def run(project, state, only=None, until=None):
     if "spec" in state.d["stages"]:
         _migrate_spec_stage(state, state.d["stages"]["spec"])
         state.save()
+    if any(q["answer"] is None and not q.get("clear") and not q.get("clear_failed")
+           for q in state.d["questions"]):
+        clarify_questions(project, state)   # questions asked before the question_writer existed
     for stage_id, author, task, reviewers, two_way in STAGES:
         if only and stage_id != only:
             continue

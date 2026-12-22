@@ -191,10 +191,29 @@ CHALLENGE = _obj(dict({
     })),
 }, **COMMON))
 
+CLARIFY = _obj({
+    "summary": STR,
+    "questions": _arr(_obj({
+        "id": STR,
+        "title": STR,
+        "plain_question": STR,
+        "background": STR,
+        "spec_quote": STR,
+        "example": STR,
+        "why_it_matters": STR,
+        "options": _arr(_obj({"text": STR, "meaning": STR, "consequence": STR})),
+        "recommended_option": {"type": "integer"},
+        "recommendation_reason": STR,
+        "terms": _arr(_obj({"term": STR, "meaning": STR})),
+        "maybe_answered_in_spec": STR,
+    })),
+})
+
 BY_KIND = {
     "triage": TRIAGE,
     "challenge": CHALLENGE,
     "analyze": ANALYZE,
+    "clarify": CLARIFY,
     "author": AUTHOR,
     "review": REVIEW,
     "merge": MERGE,

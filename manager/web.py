@@ -572,48 +572,94 @@ def bugs_page(state, project=None, static=False):
 
 
 def question_card(q):
-    """A question with its context; options as choices, the recommendation preselected."""
+    """A question in plain words (question_writer) with its context, the options explained, the
+    recommendation preselected; the agent's original question folded under it."""
     sev = q.get("severity") or ("blocking" if q["blocking"] else "open")
     chips = chip(sev, STATUS.get(sev, "red" if q["blocking"] else "amber"))
     if q.get("category"):
         chips += " " + chip(q["category"], "slate")
     if q["blocking"]:
         chips += " " + chip("waits for you", "red")
-    head = (f"<div class='card{' alert' if q['blocking'] else ' warn'}'><div class='card-h'>"
-            f"<div><span class='id'>{html.escape(q['id'])}</span> <span class='muted small'>from "
-            f"{html.escape(q['from_role'])}</span></div><div>{chips}</div></div>"
-            f"<h3 style='font-size:16.5px;margin:4px 0 8px'>{_inline(q['question'])}</h3>")
-    ctx = "<dl class='kv'>"
-    ctx += f"<dt>Where</dt><dd>{_inline(q.get('where') or q['spec_ref'])}</dd>"
-    if q.get("issue"):
-        ctx += f"<dt>The gap</dt><dd style='font-family:inherit;font-size:13.5px'>{_inline(q['issue'])}</dd>"
-    if q.get("why"):
-        ctx += f"<dt>Why it matters</dt><dd style='font-family:inherit;font-size:13.5px'>{_inline(q['why'])}</dd>"
-    ctx += "</dl>"
+    c = q.get("clear") or {}
+    title = c.get("title")
+    head = (f"<div class='card{' alert' if q['blocking'] else ' warn'}' dir='auto'><div class='card-h'>"
+            f"<div><span class='id'>{html.escape(q['id'])}</span> "
+            + (f"<b>{_inline(title)}</b> " if title else "")
+            + f"<span class='muted small'>from {html.escape(q['from_role'])}</span></div><div>{chips}</div></div>"
+            f"<h3 style='font-size:16.5px;margin:4px 0 8px'>{_inline(c.get('plain_question') or q['question'])}</h3>")
+    ctx = ""
+    if c:
+        if c.get("background"):
+            ctx += f"<p style='margin:6px 0'>{_inline(c['background'])}</p>"
+        if c.get("spec_quote"):
+            ctx += (f"<blockquote style='margin:8px 0;padding:6px 12px;border-left:3px solid #94a3b8;"
+                    f"background:#f8fafc;color:#334155'>{_inline(c['spec_quote'])}</blockquote>")
+        ctx += "<dl class='kv'>"
+        if c.get("example"):
+            ctx += f"<dt>Example</dt><dd style='font-family:inherit;font-size:13.5px'>{_inline(c['example'])}</dd>"
+        if c.get("why_it_matters"):
+            ctx += (f"<dt>Why it matters</dt><dd style='font-family:inherit;font-size:13.5px'>"
+                    f"{_inline(c['why_it_matters'])}</dd>")
+        if c.get("maybe_answered_in_spec"):
+            ctx += (f"<dt>Maybe already in the spec</dt><dd style='font-family:inherit;font-size:13.5px'>"
+                    f"{_inline(c['maybe_answered_in_spec'])}</dd>")
+        if c.get("terms"):
+            ctx += ("<dt>Terms</dt><dd style='font-family:inherit;font-size:13.5px'>"
+                    + "<br>".join(f"<code>{html.escape(t['term'])}</code> — {_inline(t['meaning'])}" for t in c["terms"])
+                    + "</dd>")
+        ctx += "</dl>"
+    else:
+        ctx += "<dl class='kv'>"
+        ctx += f"<dt>Where</dt><dd>{_inline(q.get('where') or q['spec_ref'])}</dd>"
+        if q.get("issue"):
+            ctx += f"<dt>The gap</dt><dd style='font-family:inherit;font-size:13.5px'>{_inline(q['issue'])}</dd>"
+        if q.get("why"):
+            ctx += f"<dt>Why it matters</dt><dd style='font-family:inherit;font-size:13.5px'>{_inline(q['why'])}</dd>"
+        ctx += "</dl>"
     options = q.get("options") or []
+    explained = c.get("options") or []
     inner = (f'<input type="hidden" name="token" value="{TOKEN}">'
              f'<input type="hidden" name="id" value="{html.escape(q["id"])}">')
     rec = q.get("recommended", "")
 
-    def matches(o):
+    def matches(i, o):
+        if c.get("recommended_option"):
+            return c["recommended_option"] == i
         return rec and (o == rec or rec.startswith(o) or o in rec)
 
     if options:
+        any_rec = False
         for i, o in enumerate(options, 1):
-            checked = " checked" if matches(o) else ""
+            checked = " checked" if matches(i, o) and not any_rec else ""
+            any_rec = any_rec or bool(checked)
             star = chip("recommended", "blue") if checked else ""
+            e = explained[i - 1] if i - 1 < len(explained) else None
+            text = (f"<span><b>{_inline(e['text'])}</b><br><span class='small'>{_inline(e['meaning'])}</span>"
+                    f"<br><span class='muted small'>For verification: {_inline(e['consequence'])}</span></span>"
+                    if e else f"<span>{_inline(o)}</span>")
             inner += (f"<label class='opt'><input type='radio' name='choice' value='{i}'{checked}>"
-                      f"<span>{_inline(o)}</span><span class='rec'>{star}</span></label>")
-        if rec and not any(matches(o) for o in options):
+                      f"{text}<span class='rec'>{star}</span></label>")
+        if rec and not any_rec:
             inner += (f"<label class='opt'><input type='radio' name='choice' value='recommended' checked>"
                       f"<span>{_inline(rec)}</span><span class='rec'>{chip('recommended', 'blue')}</span></label>")
+        if c.get("recommendation_reason"):
+            inner += f"<p class='small' style='margin:6px 0'><b>Why this recommendation:</b> {_inline(c['recommendation_reason'])}</p>"
         inner += ("<label class='f'>Your own answer, or detail to add (optional)</label>"
                   "<textarea name='text' rows='2'></textarea>")
     else:
         if q.get("assumption"):
             ctx += f"<p class='muted small'>Working assumption meanwhile: {_inline(q['assumption'])}</p>"
         inner += "<label class='f'>Answer</label><textarea name='text' rows='3' required></textarea>"
-    return head + ctx + f'<form method="post" action="/answer">{inner}<button>Answer {html.escape(q["id"])}</button></form></div>'
+    orig = ""
+    if c:
+        orig = (f"<details style='margin-top:8px'><summary class='muted small'>Original question from "
+                f"{html.escape(q['from_role'])}</summary><dl class='kv'>"
+                f"<dt>Question</dt><dd style='font-family:inherit'>{_inline(q['question'])}</dd>"
+                f"<dt>Where</dt><dd>{_inline(q.get('where') or q.get('spec_ref') or '')}</dd>"
+                + (f"<dt>The gap</dt><dd style='font-family:inherit'>{_inline(q['issue'])}</dd>" if q.get("issue") else "")
+                + "</dl></details>")
+    return (head + ctx + f'<form method="post" action="/answer">{inner}<button>Answer {html.escape(q["id"])}</button></form>'
+            + orig + "</div>")
 
 
 # ---------------------------------------------------------------------------
