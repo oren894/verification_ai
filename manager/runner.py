@@ -7,6 +7,7 @@ import subprocess
 import time
 
 import ownership
+import runlock
 import schemas
 import supervisor
 from config import VAI_HOME, today_mm_yyyy
@@ -18,6 +19,20 @@ SHELL_READONLY = ["Bash(ls *)", "Bash(wc *)", "Bash(diff *)",
 
 class AgentError(Exception):
     pass
+
+
+class UsageLimit(AgentError):
+    """The account's usage limit stopped the run; `text` holds the message (reset time)."""
+    def __init__(self, msg, text):
+        super().__init__(msg)
+        self.text = text
+
+
+def _fail(msg, text):
+    import autocontinue
+    if autocontinue.is_usage_limit(text):
+        return UsageLimit(msg, text)
+    return AgentError(msg)
 
 
 # Shell commands that print file contents: not allowed while the RTL is hidden.
@@ -180,6 +195,8 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
 
         state.d["active"] = {"role": role_name, "label": label or kind, "kind": kind,
                              "since": time.strftime("%Y-%m-%d %H:%M:%S"), "attempt": attempt}
+        runlock.update(state="running", agent=role_name, agent_label=label or kind,
+                       agent_since=state.d["active"]["since"], waiting_for=[])
         state.save()
         before = ownership.snapshot(project.root)
         t0 = time.time()
@@ -191,10 +208,12 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
         except subprocess.TimeoutExpired:
             ownership.enforce(project.root, before, owns)
             state.d["active"] = None
+            runlock.update(agent=None)
             state.save()
             raise AgentError(f"{role_name} timed out")
         allowed_changes, violations = ownership.enforce(project.root, before, owns)
         state.d["active"] = None
+        runlock.update(agent=None)
         last = state.d.setdefault("last_runs", {})
 
         log = {"role": role_name, "label": label, "kind": kind, "attempt": attempt,
@@ -206,8 +225,8 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
         except ValueError:
             log["stdout"] = proc.stdout[-4000:]
             _write_log(project, stamp, role_name, log)
-            raise AgentError(f"{role_name} returned no JSON (rc {proc.returncode}): "
-                             f"{proc.stderr[-500:]}")
+            raise _fail(f"{role_name} returned no JSON (rc {proc.returncode}): "
+                        f"{proc.stderr[-500:]}", proc.stderr[-2000:] + proc.stdout[-2000:])
         log["result"] = out
         _write_log(project, stamp, role_name, log)
 
@@ -228,8 +247,9 @@ def run_agent(project, state, role_name, task, kind, payload=None, label=""):
                             stage=(label or kind).split(":")[0])
         state.save()
         if not ok:
-            raise AgentError(f"{role_name} failed: {out.get('subtype')} "
-                             f"{str(out.get('result'))[:500]}")
+            raise _fail(f"{role_name} failed: {out.get('subtype')} "
+                        f"{str(out.get('result'))[:500]}",
+                        f"{out.get('subtype')} {out.get('result')} {out.get('error', '')}")
         answer = out["structured_output"]
         print(f"     {answer.get('summary', '')[:300]}", flush=True)
 

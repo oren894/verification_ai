@@ -29,6 +29,10 @@ class State:
         with open(tmp, "w") as f:
             json.dump(self.d, f, indent=2)
         os.replace(tmp, self.path)
+        self.write_pages()
+
+    def write_pages(self):
+        """The progress page and the site's live data (never the state file itself)."""
         try:
             import web
             web.write_static(self.project, self)

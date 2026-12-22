@@ -365,7 +365,8 @@ def body(project, state, limit=150):
             + (rows or "<div class='empty'>No messages yet: they appear as soon as the first agent runs.</div>")
             + "</div>")
 
-    return (f"<div class='stats'>{stats}</div>"
+    import web
+    return (f"<div class='stats'>{stats}</div>" + web.runner_card(project, static=True) +
             f"<div class='card'><div class='card-h'><h3>The team</h3><div class='pills'>{status_pills}</div></div>"
             f"{svg(project, state)}<div class='kinds'>{kinds}</div>"
             "<p class='hint'>Thicker arrow = more messages · moving arrows = the latest · hover for details · "

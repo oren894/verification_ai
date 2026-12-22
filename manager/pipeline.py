@@ -10,7 +10,9 @@ import os
 import re
 import time
 
-from runner import AgentError, run_agent
+import autocontinue
+import runlock
+from runner import AgentError, UsageLimit, run_agent
 from supervisor import SupervisorStop
 
 
@@ -19,6 +21,14 @@ MANAGER_FILES = ("docs/spec_questions.md", "docs/spec_answers.md", "docs/decisio
 
 class Paused(Exception):
     """The run must stop until a human acts (see `vmanager.py status`)."""
+
+
+class UsageGaveUp(Exception):
+    """`run --wait`: the usage limit lasted longer than continue.max_wait_hours."""
+
+
+# Set by `run --wait`: on a usage limit, wait for its reset and retry the same agent run.
+USAGE_RETRY = {"on": False, "max_s": 48 * 3600, "sleep": time.sleep, "wait_s": autocontinue.usage_wait_s}
 
 
 # id, author, author task key, reviewers, two-reviewer discussion
@@ -130,9 +140,36 @@ def escalate(project, state, stage_id, what, details):
     raise Paused(f"{item['id']}: {what} (details: {path})")
 
 
+def _run_with_usage_retry(project, state, role_name, task, kind, payload, label):
+    """With `run --wait`, a usage limit does not fail the stage: wait for the reset, retry."""
+    attempt, waited = 0, 0.0
+    while True:
+        try:
+            return run_agent(project, state, role_name, task, kind, payload, label)
+        except UsageLimit as e:
+            if not USAGE_RETRY["on"]:
+                raise
+            attempt += 1
+            wait = USAGE_RETRY["wait_s"](e.text, attempt)
+            if waited + wait > USAGE_RETRY["max_s"]:
+                raise UsageGaveUp(f"usage limit still reached after {waited / 3600:.1f} h of waiting "
+                                  f"(continue.max_wait_hours): {e}")
+            until = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() + wait))
+            print(f"[continue] usage limit reached in {role_name} [{label or kind}]; retrying the same "
+                  f"step at {until} (wait {wait / 60:.0f} min, attempt {attempt})", flush=True)
+            state.add_event("manager", role_name, "note", f"usage limit reached: retry at {until}",
+                            stage=(label or kind).split(":")[0])
+            state.save()
+            runlock.update(state="waiting", since=runlock.now(), agent=None,
+                           waiting_for=[f"usage limit reset (retry {role_name} at {until})"])
+            USAGE_RETRY["sleep"](wait)
+            waited += wait
+            runlock.update(state="running", since=runlock.now(), waiting_for=[])
+
+
 def call(project, state, role_name, task, kind, payload=None, label=""):
     try:
-        answer = run_agent(project, state, role_name, task, kind, payload, label)
+        answer = _run_with_usage_retry(project, state, role_name, task, kind, payload, label)
     except AgentError as e:
         escalate(project, state, label or role_name, f"agent run failed: {e}", {"role": role_name})
     except SupervisorStop as s:
@@ -1090,9 +1127,9 @@ def publish_site(project, state, reason, force=False):
     retries = rule.get("max_fix_attempts", 1)
     for attempt in range(retries + 1):
         try:
-            answer = run_agent(project, state, "site_author",
-                               SITE_TASK.format(facts=payload["facts_file"]), "site",
-                               payload, label=f"site:{reason}")
+            answer = _run_with_usage_retry(project, state, "site_author",
+                                           SITE_TASK.format(facts=payload["facts_file"]), "site",
+                                           payload, f"site:{reason}")
         except (AgentError, SupervisorStop) as e:
             site["problems"] = [f"site agent stopped: {e}"]
             state.save()
@@ -1131,6 +1168,9 @@ def run(project, state, only=None, until=None):
         if st["status"] == "done":
             if state.d["gates"].get(stage_id) == "pending":
                 check_pause(state)
+            if until and stage_id == until:
+                print(f"Stopped after stage {until} as asked.")
+                return
             continue
         check_pause(state)
         print(f"== stage {stage_id}", flush=True)

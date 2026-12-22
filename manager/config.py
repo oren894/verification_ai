@@ -106,6 +106,15 @@ DEFAULT_RULES = {
     "gates":          {"enabled": True, "kind": "enforced",
                        "about": "Stages that wait for human sign-off when done.",
                        "stages": ["spec", "al", "vp"]},
+    "continue":       {"enabled": True, "kind": "enforced",
+                       "about": "Auto-continue: `run --wait` (and `submit --wait`) does not exit when the "
+                                "run pauses; it sleeps, checks .vai/state.json every poll_seconds, and "
+                                "goes on by itself as soon as you settle what it waits for (sign-off, "
+                                "answer, decision). Gates still need you. It exits (code 4) after "
+                                "max_wait_hours with no change; a usage limit is waited out and the "
+                                "same step retried. submit_mem: mem_free of the grid job `submit` "
+                                "queues. Off: --wait behaves like a plain run.",
+                       "poll_seconds": 120, "max_wait_hours": 48, "submit_mem": "8G"},
     "loops":          {"enabled": True, "kind": "enforced",
                        "about": "Debug and coverage-closure iteration limits and goal.",
                        "max_debug_iterations": 5, "max_closure_iterations": 5,

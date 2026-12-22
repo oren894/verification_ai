@@ -399,7 +399,7 @@ python3 .../vmanager.py status            # what is done, what waits for you
 python3 .../vmanager.py approve al        # or: reject al "comments"
 python3 .../vmanager.py answer Q3 "..."   # answer a spec question
 python3 .../vmanager.py resolve E2 "..."  # decide an escalation
-python3 .../vmanager.py run               # continue
+python3 .../vmanager.py run               # continue (or: submit --wait once, see Auto-continue)
 python3 .../vmanager.py site              # rebuild the project site now
 python3 .../vmanager.py supervision       # what the supervisor found
 python3 .../vmanager.py limits [--ask]    # show / change the run conditions
@@ -410,6 +410,62 @@ Agents run one at a time. It needs the `claude` CLI signed in; set the model
 with `rules set agents_runtime model=opus` (per role:
 `models={"al_reviewer_2":"sonnet"}`).
 
+## Auto-continue — the run goes on by itself after you act
+
+Without it, `run` exits with code 3 when it pauses, and someone must start it
+again after every sign-off. With it, one grid job runs the whole pipeline and
+waits for you in between:
+
+```sh
+python3 .../vmanager.py submit --wait            # queue `run --wait` as a grid job
+python3 .../vmanager.py submit --wait --mem 12G  # mem_free of the job (default: rule)
+python3 .../vmanager.py run --wait [--until vp]  # the same, in this shell / job
+```
+
+`submit` runs, in the project directory:
+`qsub -cwd -V -N vai-run -l mem_free=8G -o runspace/vai_run_job.out -j y runspace/vai_run_job.sh`
+(the job script is written to `runspace/` and runs `vmanager.py --project <dir> run --wait`)
+and prints the job id.
+
+- **Waiting**: on a pause `run --wait` does not exit. It prints what it waits
+  for, then sleeps and checks `.vai/state.json` every `continue.poll_seconds`
+  (default 120 s). It looks at the file's mtime first and parses it only when it
+  changed. No agent and no `claude` process runs while it waits.
+- **Resuming**: it goes on when everything it was waiting for is settled: the
+  gate approved or rejected, the question answered, the escalation resolved,
+  the bug confirmed, rejected or marked fixed, the rule change applied or
+  rejected, the rules confirmed. Any other change does not resume it. If you
+  settle the item in the moment before the wait starts, it goes on at once.
+- **Gates are unchanged**: nothing moves past a gate without you. Auto-continue
+  only removes the resubmission.
+- **Exit codes**: 0 when every stage is done or `--until` is reached; 4 after
+  `continue.max_wait_hours` (default 48) with no change at all in the state, so
+  a forgotten job frees its slot; 5 when another runner holds the lock; the old
+  codes otherwise (2 rules not confirmed in a plain run, 1 on an error). Why it
+  exited goes to the job log and to `.vai/runner.log`.
+- **Usage limit**: if an agent run fails on the account's usage limit, it
+  waits until the reset time in the message (+1 min), or backs off 5, 10, 20,
+  40 min, then 1 h, and retries the same step. The stage does not fail. Past
+  `max_wait_hours` of such waiting it exits with code 4.
+- **One runner per project**: `.vai/runner.lock` holds the JOB_ID, host, pid,
+  start time and what the runner does now. `run` (with or without `--wait`)
+  and `submit` refuse while the holder is alive: the pid when the lock is on
+  this host, else `qstat -j JOB_ID`. A dead holder's lock is taken over with a
+  warning. `submit` reserves the lock for the job it queued, so a second
+  submit is refused; the job takes its own lock when it starts. qdel (SIGTERM)
+  releases the lock; a killed job's lock is found dead and taken over.
+- **Dashboard**: the Progress page and the agents view show the runner:
+  running (which agent, since when), waiting (for what, since when), queued, or
+  none, with job id and host. With no live runner, the Progress page offers
+  **Start run**, which calls `submit --wait`; after Approve / Answer / Resolve
+  it says that no runner is waiting to go on. Nothing is ever started
+  without you pressing it. `status` prints the runner too.
+- Rule `continue`: `enabled`, `poll_seconds`, `max_wait_hours`, `submit_mem`.
+  Off: `--wait` runs like a plain run.
+
+Tests: `python3 -m unittest discover -s tests -v` (fake `claude`, `qsub` and
+`qstat`; no grid or account needed).
+
 ## Layout
 
 ```
@@ -419,7 +475,9 @@ manager/    vmanager.py (CLI), pipeline.py (flow), runner.py (one agent run),
             imc_report.py (Checked per AL ID from the imc report),
             agents_view.py (live diagram of the agents and their messages),
             vai_sim.py (compile/simulate helper), web.py (progress page and
-            dashboard), roles.json (who owns what)
+            dashboard), autocontinue.py (run --wait), runlock.py (one runner
+            per project), roles.json (who owns what)
+tests/      test_continue.py, fake_claude.py
 agents/     one prompt per role
 shared/     rules/ (rule texts), conventions.md
 templates/  vai.example.json

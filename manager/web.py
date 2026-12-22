@@ -319,6 +319,59 @@ def form(action, fields, button, secondary=False, danger=False):
 
 
 # ---------------------------------------------------------------------------
+# The runner (run / run --wait / a queued grid job)
+# ---------------------------------------------------------------------------
+def runner_card(project, static=False, acted=False):
+    """Who runs the pipeline now: running (agent, since), waiting (for what, since), queued, or
+    none. Without a live runner the interactive page offers `submit --wait`, never silently."""
+    import runlock
+    lock, live, why = runlock.status(project)
+    if lock and live:
+        st = lock.get("state", "running")
+        if st == "waiting":
+            what = ", ".join(lock.get("waiting_for") or []) or "you"
+            line = (f"<b>Waiting</b> for {_inline(what)} since {html.escape(lock.get('since', ''))}. "
+                    "It goes on by itself once that is settled; no agent runs meanwhile.")
+            color = "amber"
+        elif st == "queued":
+            line = f"<b>Queued</b> in the grid since {html.escape(lock.get('since', ''))}."
+            color = "blue"
+        else:
+            agent = lock.get("agent")
+            line = (f"<b>Running</b> {html.escape(agent)} <code>{html.escape(lock.get('agent_label') or '')}</code> "
+                    f"since {html.escape(lock.get('agent_since') or '')}" if agent else
+                    f"<b>Running</b> (between agents) since {html.escape(lock.get('since', ''))}") + "."
+            color = "green"
+        meta = (f"job {html.escape(str(lock.get('job_id') or '—'))} · host {html.escape(str(lock.get('host') or '—'))}"
+                f" · pid {html.escape(str(lock.get('pid') or '—'))} · {html.escape(lock.get('mode') or 'run')}"
+                + (f" · last check {html.escape(lock['checked'][11:])}" if lock.get("checked") else ""))
+        return (f"<div class='card' style='box-shadow:inset 4px 0 0 #3b82f6'><div class='card-h'><h3>Runner</h3>"
+                f"{chip(st, color)}</div><p style='margin:4px 0'>{line}</p>"
+                f"<p class='muted small' style='margin:0'>{meta}</p></div>")
+    gone = (f" The last one ({html.escape(runlock.describe(lock))}) is gone: {html.escape(why)}." if lock else "")
+    button = ""
+    if not static:
+        button = ("<div class='actions'>" + form("/submit", [], "▶ Start run (submit --wait)") + "</div>"
+                  "<p class='muted small' style='margin:6px 0 0'>Queues <code>vmanager.py run --wait</code> "
+                  "as a grid job (qsub). Nothing starts unless you press it.</p>")
+    text = ("Your decision is saved, but no runner is waiting to go on with it." if acted else
+            "No runner: nothing runs and nothing waits." ) + gone
+    return (f"<div class='card{' alert' if acted else ''}'><div class='card-h'><h3>Runner</h3>"
+            f"{chip('none', 'red' if acted else 'slate')}</div><p style='margin:4px 0'>{text}</p>{button}</div>")
+
+
+def submit_page(project, rc, msg):
+    ok = rc == 0
+    body = (header("Start run", "Queue the pipeline as a grid job.", "Overview")
+            + f"<div class='card{'' if ok else ' alert'}'><p>"
+            + (f"Submitted grid job <b>{html.escape(msg)}</b>: <code>vmanager.py run --wait</code>. "
+               f"Log: <code>{html.escape(project.path('runspace', 'vai_run_job.out'))}</code>." if ok
+               else html.escape(msg))
+            + "</p><a class='btn' href='/'>Back to progress →</a></div>")
+    return page("Start run", body, active="/", project=project)
+
+
+# ---------------------------------------------------------------------------
 # Progress
 # ---------------------------------------------------------------------------
 def _stepper(state):
@@ -349,7 +402,7 @@ def _stepper(state):
     return f"<div class='steps'>{out}</div>"
 
 
-def progress_page(project, state, static=False):
+def progress_page(project, state, static=False, acted=False):
     stages = [state.d["stages"].get(s, {"status": "pending"}) for s in pipeline.STAGE_IDS]
     done = sum(1 for s in stages if s["status"] == "done")
     waits, open_q = _waiting_count(project, state)
@@ -384,7 +437,7 @@ def progress_page(project, state, static=False):
               f"<span>model {html.escape(project.rule('agents_runtime').get('model', ''))}</span>"
               f"<span>launcher {html.escape(project.rule('eda').get('launcher', ''))}</span>"
               f"<span>RTL {'hidden' if project.hidden_dirs() else 'visible'}</span></div></div>")
-    body = (banner + stats + now
+    body = (banner + stats + runner_card(project, static, acted) + now
             + f"<div class='card'><div class='card-h'><h3>Pipeline</h3>"
               f"<span class='muted small'>green = done · blue ring = working · red ring = waits for your sign-off</span></div>"
               f"{_stepper(state)}</div>"
@@ -911,7 +964,7 @@ def make_handler(project_root, commands, gate=None):
             q = urllib.parse.parse_qs(url.query)
             project, state = self._load()
             if url.path == "/":
-                self._send(progress_page(project, state))
+                self._send(progress_page(project, state, acted=bool(q.get("acted"))))
             elif url.path == "/doc":
                 self._send(doc_page(project, q.get("name", [""])[0]))
             elif url.path == "/reviews":
@@ -950,6 +1003,11 @@ def make_handler(project_root, commands, gate=None):
             action = self.path.lstrip("/")
             fields.setdefault("text", "")
             args = types.SimpleNamespace(**fields)
+            if action == "submit":   # the Start run button: a grid job, only when pressed
+                import vmanager
+                rc, msg = vmanager.submit(project, wait=True)
+                self._send(submit_page(project, rc, msg), 200 if rc == 0 else 409)
+                return
             if action == "rules-confirm":
                 args = types.SimpleNamespace(action="confirm", args=[])
                 commands["rules"](project, state, args)
@@ -959,7 +1017,8 @@ def make_handler(project_root, commands, gate=None):
                 self._send(page("Not found", "<p>Unknown action.</p>"), 404)
                 return
             self.send_response(303)
-            self.send_header("Location", "/")
+            acted = action in ("approve", "reject", "answer", "resolve", "bug", "rule-change", "rules-confirm")
+            self.send_header("Location", "/?acted=1" if acted else "/")
             self.end_headers()
 
     return Handler

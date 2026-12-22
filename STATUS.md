@@ -238,6 +238,45 @@ coverage. Requirements the owner set:
   answer reopens spec and AL; self_answer off still asks the engineer. Not
   tested on a real spec.
 
+## Added: auto-continue (`run --wait`, `submit`, runner lock)
+
+- `run --wait`: on a pause it waits (sleep; state.json mtime checked every
+  `continue.poll_seconds`, parsed only on change) and resumes when everything
+  it paused for is settled; other changes do not resume it. Exit 0 done or
+  `--until`; 4 after `max_wait_hours` with no change; 5 lock held; old codes
+  otherwise. Exit reason in the job log and `.vai/runner.log`.
+- Usage limit: wait for the reset time in the message (or back off up to 1 h)
+  and retry the same step (`pipeline._run_with_usage_retry`, also for the
+  site author); only with `--wait`.
+- `.vai/runner.lock` (`runlock.py`): JOB_ID, host, pid, start, state; refused
+  while alive (pid on this host, else `qstat -j`); dead lock taken over with a
+  warning; `submit` reserves it for the queued job; SIGTERM releases it.
+- `submit [--wait] [--mem]`: the qsub line from the cluster's practice, job
+  script in `runspace/`, refused while a runner lives, prints the job id.
+- Dashboard: runner card (running / waiting / queued / none, job, host) on
+  Progress and the agents view; "Start run" (submit --wait) only when no
+  runner lives, never automatic; `status` shows the runner.
+- Fixed on the way: `run --until X` went past X when X was already done.
+- Found in testing and fixed: an item settled in the moment between the pause
+  and the start of the wait was taken as the baseline, and the runner would
+  have waited for nothing until max_wait; the wait now checks the baseline
+  first. A project with no state.json yet no longer hangs the wait.
+- Tests (`tests/test_continue.py`, 25, stdlib unittest; fake claude, qsub,
+  qstat), passing on Python 3.9 and 3.13, repeated runs: pause → approve
+  resumes; reject resumes and waits again; unrelated change does not resume;
+  max-wait exit 4; rules confirmation awaited; usage-limit retry (fake runner
+  and end to end with the fake claude); give up past max wait; lock refusal,
+  dead pid and qstat takeover; submit's exact qsub line, cwd, script, queued
+  lock, second submit refused, the job taking its own lock; SIGTERM releases
+  the lock; runner card states and every page renders.
+- Not tested: a real grid (qsub/qstat output formats on the cluster, `-V`
+  with the lab's environment), a real usage-limit message from the CLI.
+- Known, not changed: the dashboard and a running runner both write
+  state.json. While an agent runs, the runner keeps the state in memory and its
+  next save overwrites changes made from the dashboard in the meantime (e.g. a
+  non-blocking question answered). At a pause this cannot happen, because the
+  runner reloads the state before going on.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

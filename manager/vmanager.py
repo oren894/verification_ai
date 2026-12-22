@@ -27,7 +27,9 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import autocontinue                               # noqa: E402
 import pipeline                                   # noqa: E402
+import runlock                                    # noqa: E402
 from config import (CONFIG_NAME, DEFAULT_CONFIG, PROMPT_RULES, VAI_HOME,  # noqa: E402
                     Project)
 from state import State                           # noqa: E402
@@ -274,21 +276,161 @@ def cmd_init(args):
     ensure_rules_confirmed(project, State(project), interactive=True)
 
 
-def cmd_run(project, state, args):
-    if not ensure_rules_confirmed(project, state, interactive=True):
-        return 2
+def _continue_rule(project):
+    return project.cfg["rules"].get("continue", {})
+
+
+def _log_runner(project, text):
+    """What the runner did and why it exited: stdout (the grid job's log) and .vai/runner.log."""
+    line = f"{runlock.now()} {text}"
+    print(line, flush=True)
+    with open(project.vai_dir("runner.log"), "a") as f:
+        f.write(line + "\n")
+
+
+def _refresh_pages(project):
+    """Show the runner's new state on the progress page without touching state.json."""
     try:
-        pipeline.run(project, state, only=args.stage, until=args.until)
-    except pipeline.Paused as p:
-        print("\nPAUSED — waiting for you:\n")
-        print(str(p))
-        return 3
-    return 0
+        State(project).write_pages()
+    except Exception as e:
+        print(f"     (dashboard not updated: {e})")
+
+
+def cmd_run(project, state, args):
+    wait = getattr(args, "wait", False)
+    if wait and not _continue_rule(project).get("enabled", True):
+        print("rule `continue` is off: --wait runs like a plain run (exits when it pauses)")
+        wait = False
+    try:
+        runlock.acquire(project, mode="wait" if wait else "run")
+    except SystemExit as e:
+        print(str(e))
+        return runlock.REFUSED
+    import signal   # qdel / a node shutdown: leave through `finally`, so the lock is released
+    for sig in (signal.SIGTERM, signal.SIGUSR1, signal.SIGUSR2):
+        signal.signal(sig, lambda signum, _frame: sys.exit(128 + signum))
+    _refresh_pages(project)
+    try:
+        if not wait:
+            if not ensure_rules_confirmed(project, state, interactive=True):
+                return 2
+            try:
+                pipeline.run(project, state, only=args.stage, until=args.until)
+            except pipeline.Paused as p:
+                print("\nPAUSED — waiting for you:\n")
+                print(str(p))
+                return 3
+            return 0
+        return _run_waiting(project, args)
+    finally:
+        runlock.release()
+        pipeline.USAGE_RETRY["on"] = False
+        _refresh_pages(project)
+
+
+def _run_waiting(project, args):
+    """`run --wait`: run; on a pause, wait for the engineer, then run again (same process)."""
+    root = project.root
+    rule = _continue_rule(project)
+    poll = float(rule.get("poll_seconds", 120))
+    max_h = float(rule.get("max_wait_hours", 48))
+    pipeline.USAGE_RETRY.update(on=True, max_s=max_h * 3600)
+    _log_runner(project, f"[continue] runner started (job {os.environ.get('JOB_ID') or '-'}, "
+                         f"pid {os.getpid()}); poll every {poll:g} s, give up after {max_h:g} h without change")
+    while True:
+        project = Project(root)       # rules and answers may have changed while waiting
+        state = State(project)
+        try:
+            if not ensure_rules_confirmed(project, state, interactive=sys.stdin.isatty()):
+                keys = ["rules:confirm"]
+            else:
+                pipeline.run(project, state, only=args.stage, until=args.until)
+                _log_runner(project, "[continue] exit 0: " + (f"stopped after stage {args.until} as asked"
+                                                             if args.until else "every stage is done"))
+                return 0
+        except pipeline.Paused as p:
+            print("\nPAUSED — waiting for you:\n")
+            print(str(p))
+            keys = autocontinue.blocking_items(state.d)
+            if not keys:
+                _log_runner(project, "[continue] exit 3: paused, but nothing to wait for was found")
+                return 3
+        except pipeline.UsageGaveUp as e:
+            _log_runner(project, f"[continue] exit 4: {e}")
+            return autocontinue.TIMED_OUT
+        except BaseException as e:
+            _log_runner(project, f"[continue] exit: {type(e).__name__}: {e}")
+            raise
+        labels = [autocontinue.label(k) for k in keys]
+
+        def announce():
+            runlock.update(state="waiting", since=runlock.now(), agent=None, waiting_for=labels)
+            _refresh_pages(project)
+            _log_runner(project, f"[continue] waiting for: {', '.join(labels)} "
+                                 "(no agent runs while waiting)")
+        outcome, detail = autocontinue.wait_for(
+            state.path, keys, poll, max_h * 3600,
+            fingerprint=lambda: Project(root).rules_fingerprint(),
+            heartbeat=lambda: runlock.update(checked=runlock.now()),
+            log=lambda t: _log_runner(project, t), on_start=announce)
+        if outcome == "timed_out":
+            _log_runner(project, f"[continue] exit 4: waited {max_h:g} h with no change; still waiting "
+                                 f"for: {detail}. Settle it, then `vmanager.py submit --wait`.")
+            return autocontinue.TIMED_OUT
+        _log_runner(project, f"[continue] resuming: {detail}")
+        runlock.update(state="running", since=runlock.now(), waiting_for=[])
+
+
+QSUB_JOB = "runspace/vai_run_job.sh"
+QSUB_LOG = "runspace/vai_run_job.out"
+
+
+def submit(project, wait=True, mem=None, qsub="qsub"):
+    """Queue `run [--wait]` as a grid job. Returns (exit code, message)."""
+    import re
+    import shlex
+    import subprocess
+    mem = mem or _continue_rule(project).get("submit_mem", "8G")
+    if not re.match(r"^\d+(\.\d+)?[KMGTkmgt]?$", str(mem)):
+        return 2, f"bad memory size {mem!r} (e.g. 8G)"
+    lock, live, why = runlock.status(project, max_age_s=0)
+    if live:
+        return runlock.REFUSED, f"not submitted: a runner is alive: {runlock.describe(lock)} ({why})"
+    os.makedirs(project.path("runspace"), exist_ok=True)
+    script = project.path(QSUB_JOB)
+    with open(script, "w") as f:
+        f.write("#!/bin/bash\n# Written by `vmanager.py submit`: one pipeline run as a grid job.\n"
+                f"cd {shlex.quote(project.root)} || exit 1\n"
+                f"exec {shlex.quote(sys.executable)} {shlex.quote(os.path.abspath(__file__))} "
+                f"--project {shlex.quote(project.root)} run{' --wait' if wait else ''}\n")
+    os.chmod(script, 0o755)
+    cmd = [qsub, "-cwd", "-V", "-N", "vai-run", "-l", f"mem_free={mem}", "-o", QSUB_LOG, "-j", "y", QSUB_JOB]
+    try:
+        r = subprocess.run(cmd, cwd=project.root, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 1, f"qsub failed: {e}"
+    m = re.search(r"\bjob\s+(\d+)", r.stdout) or re.search(r"^\s*(\d+)", r.stdout)
+    if r.returncode != 0 or not m:
+        return 1, f"qsub failed (rc {r.returncode}): {(r.stderr or r.stdout).strip()[:500]}"
+    runlock.write_queued(project, m.group(1), "wait" if wait else "run")
+    _log_runner(project, f"[continue] submitted job {m.group(1)}: {' '.join(cmd)} (in {project.root})")
+    return 0, m.group(1)
+
+
+def cmd_submit(project, state, args):
+    rc, msg = submit(project, wait=args.wait, mem=args.mem)
+    print(f"submitted job {msg} (log: {project.path(QSUB_LOG)})" if rc == 0 else msg)
+    return rc
 
 
 def cmd_status(project, state, _args):
     print(f"Project {project.root}  block={project.block}")
     print(f"Agent runs: {state.d['runs']}   spend: ${state.d['cost_usd']:.2f}")
+    lock, live, why = runlock.status(project, max_age_s=0)
+    print("Runner: " + (runlock.describe(lock) + (f" — waiting for: {', '.join(lock.get('waiting_for') or [])}"
+                                                   if lock.get("state") == "waiting" else "")
+                        if live else "none" + (f" (stale lock: {why})" if lock else "")
+                        + " — start one with `vmanager.py submit --wait`"))
     print("\nStages:")
     for sid in pipeline.STAGE_IDS:
         st = state.d["stages"].get(sid, {"status": "pending"})
@@ -550,6 +692,11 @@ def main(argv=None):
     p.add_argument("--stage", choices=pipeline.STAGE_IDS)
     p.add_argument("--until", choices=pipeline.STAGE_IDS)
     p.add_argument("--web", action="store_true", help="serve the interactive dashboard while running")
+    p.add_argument("--wait", action="store_true",
+                   help="on a pause, wait for your sign-off/answer and go on by itself (rule continue)")
+    p = sub.add_parser("submit", help="queue `run` as a grid job (qsub); refused while a runner is alive")
+    p.add_argument("--wait", action="store_true", help="the job runs `run --wait`")
+    p.add_argument("--mem", default=None, help="mem_free of the job (default: rule continue.submit_mem)")
 
     sub.add_parser("status")
     p = sub.add_parser("approve")
@@ -594,7 +741,7 @@ def main(argv=None):
     state = State(project)
     commands = {"rules": cmd_rules, "approve": cmd_approve, "reject": cmd_reject,
                 "answer": cmd_answer, "resolve": cmd_resolve, "rule-change": cmd_rule_change,
-                "bug": cmd_bug}
+                "bug": cmd_bug, "submit": cmd_submit}
     if args.cmd == "web":
         import web
         web.serve(project.root, commands, host=args.host, port=args.port, share=args.share or None)
@@ -609,7 +756,7 @@ def main(argv=None):
                "approve": cmd_approve, "reject": cmd_reject, "answer": cmd_answer,
                "resolve": cmd_resolve, "rule-change": cmd_rule_change,
                "site": cmd_site, "supervision": cmd_supervision, "bug": cmd_bug,
-               "limits": cmd_limits}[args.cmd]
+               "limits": cmd_limits, "submit": cmd_submit}[args.cmd]
     return handler(project, state, args) or 0
 
 
