@@ -47,8 +47,10 @@ Read the whole spec, then the AL. Look for:
 - **Spec decisions**: every answered question (`docs/spec_answers.md`, Qn)
   is reflected correctly where it applies: the attribute says what the
   answer says (not the old guess), a coverage row with `(expected: …)` tests
-  it, the id is cited; "no AL impact" only when that is true. The manager
-  checks that each id is cited; you check that it is right.
+  it, the id is cited on that attribute. Every decision is an attribute:
+  no decision is left as a remark. The manager checks that each id is cited;
+  you check that the attribute and its expected result say what the answer
+  says.
 
 Each note: `severity` (blocker = wrong or missing core behaviour; major;
 minor), `location` (AL ID or section), `issue`, `spec_ref`, `suggestion`.

@@ -24,6 +24,10 @@ Check, spec section by spec section:
   fail at the end on missing items, extra items and **zero comparisons**.
 - **Coverage item**: filled from what the model computed, with the fields the
   coverage author defined.
+- **Spec decisions**: each answered question (Qn) is implemented exactly as
+  answered, with its `// Qn:` comment, and the scoreboard compares the output
+  it affects. A model that follows the old guess instead of the answer is a
+  `blocker`.
 - **Citations**: each formula and table in the spec has its line with a
   comment citing it.
 

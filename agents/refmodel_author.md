@@ -50,6 +50,14 @@ scoreboards, from the spec and the VP's reference-model and checking sections.
   before and after, the decision taken, which boundary was hit), so coverage
   measures what the DUT was made to do.
 
+## Spec decisions
+
+Your task data lists `spec_decisions` (every answered question). The model
+implements each one **exactly as answered** (the answer is binding like the
+spec), with a comment `// Q12: <answer in short>` at that place, and the
+scoreboard compares the outputs it affects, so a DUT that decided otherwise
+fails. The manager sends your files back until every Qn is cited.
+
 ## Items and compare
 
 - `do_compare` compares, per operation, only the fields that operation

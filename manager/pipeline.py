@@ -279,41 +279,86 @@ def question_trace(project, state):
     return trace
 
 
+def _cited_in_files(paths_or_dirs, exts=(".sv", ".svh", ".md")):
+    """Q ids cited anywhere in these files (directories walked)."""
+    found = set()
+    for top in paths_or_dirs:
+        files = [top] if os.path.isfile(top) else [
+            os.path.join(d, f) for d, _, fs in os.walk(top) for f in fs if f.endswith(exts)]
+        for f in files:
+            try:
+                found.update(re.findall(r"\bQ\d+\b", open(f, errors="replace").read()))
+            except OSError:
+                pass
+    return found
+
+
+def _model_dirs(project):
+    return [project.path("sv", "components", "reference_model"), project.path("sv", "items", "output_item"),
+            project.path("sv", "components", "scoreboard")]
+
+
+def _decision_note(stage_id, rnd, d, where, suggestion):
+    return {"id": f"{stage_id}-q{rnd}-{d['id']}", "severity": "major", "location": f"{where}, decision {d['id']}",
+            "issue": f"{d['id']} is answered but {where} does not cite it. Question: {d['question']} "
+                     f"Answer: {d['answer']}",
+            "spec_ref": d["id"], "suggestion": suggestion}
+
+
 def al_question_notes(project, state, rnd):
-    """Manager notes for answered questions the AL does not cite yet."""
+    """Every answered question must be an attribute: cited on an attribute row or its coverage rows."""
     write_question_trace(project, state)
     trace = question_trace(project, state)
-    notes = []
-    for d in spec_decisions(state):
-        if d["id"] not in trace:
-            notes.append({
-                "id": f"al-q{rnd}-{d['id']}", "severity": "major", "location": f"AL, decision {d['id']}",
-                "issue": f"{d['id']} is answered but the AL does not cite it. Question: {d['question']} "
-                         f"Answer: {d['answer']}",
-                "spec_ref": d["id"],
-                "suggestion": f"Reflect the answer in the attribute(s) and coverage row(s) it changes and "
-                              f"cite {d['id']} there (Notes / Assumptions or Spec ref), with an "
-                              f"`(expected: …)` coverage row when it defines behaviour; or list it in "
-                              f"the AL's 'Spec decisions' section with the reason it changes nothing."})
-    return notes
+    return [_decision_note("al", rnd, d, "no AL attribute",
+                           f"Write {d['id']} as an attribute (or into the attribute it changes) that says what "
+                           f"the answer defines, cite {d['id']} in its Notes / Assumptions or Spec ref, and add a "
+                           f"coverage row `(expected: …)` with the exact behaviour, so the scoreboard compares "
+                           f"the DUT with the reference model on it. A mention outside an attribute row does "
+                           f"not count.")
+            for d in spec_decisions(state)
+            if not [w for w in trace.get(d["id"], []) if w != "section"]]
+
+
+def vp_question_notes(project, state, rnd):
+    cited = _cited_in_files([project.vp_file()])
+    write_question_trace(project, state)
+    return [_decision_note("vp", rnd, d, "the VP",
+                           f"Trace {d['id']} in the VP: the reference-model behaviour it defines, the scoreboard "
+                           f"compare that checks it, the stimulus and test that reach it (cite {d['id']}).")
+            for d in spec_decisions(state) if d["id"] not in cited]
+
+
+def refmodel_question_notes(project, state, rnd):
+    cited = _cited_in_files(_model_dirs(project))
+    write_question_trace(project, state)
+    return [_decision_note("refmodel", rnd, d, "the reference model",
+                           f"Implement {d['id']} in the model exactly as answered, with a comment "
+                           f"`// {d['id']}: …` at that place, and make sure the scoreboard compares the "
+                           f"output it affects.")
+            for d in spec_decisions(state) if d["id"] not in cited]
 
 
 def write_question_trace(project, state):
-    """docs/spec_decisions_trace.md: every answered question and the AL IDs that check it."""
+    """docs/spec_decisions_trace.md: every answered question and where the AL, VP and model check it."""
     trace = question_trace(project, state)
-    lines = ["# Spec decisions in the AL", "",
-             "Written by the manager: every answered question, who decided it, and where the AL "
-             "checks it.", "", "| Q | Decided by | Answer | In the AL |", "|---|---|---|---|"]
+    in_vp = _cited_in_files([project.vp_file()]) if os.path.exists(project.vp_file()) else set()
+    in_model = _cited_in_files(_model_dirs(project))
+    lines = ["# Spec decisions: AL, VP and reference model", "",
+             "Written by the manager: every answered question, who decided it, the AL attributes that "
+             "check it, and whether the VP and the reference model (with its scoreboard compare) follow "
+             "it.", "", "| Q | Decided by | Answer | AL attributes | VP | Model |", "|---|---|---|---|---|---|"]
     for d in spec_decisions(state):
-        where = ", ".join(trace.get(d["id"], [])) or "**missing**"
+        attrs = [w for w in trace.get(d["id"], []) if w != "section"]
         ans = str(d["answer"]).replace("|", "/").replace("\n", " ")[:160]
-        lines.append(f"| {d['id']} | {d['decided_by']} | {ans} | {where} |")
+        lines.append(f"| {d['id']} | {d['decided_by']} | {ans} | {', '.join(attrs) or '**missing**'} | "
+                     f"{'yes' if d['id'] in in_vp else '—'} | {'yes' if d['id'] in in_model else '—'} |")
     with open(project.path("docs", "spec_decisions_trace.md"), "w") as f:
         f.write("\n".join(lines) + "\n")
 
 
-MANAGER_CHECKS = {"al": al_question_notes}
-AUTHOR_PAYLOADS = {"al": lambda project, state: {"spec_decisions": spec_decisions(state)}}
+MANAGER_CHECKS = {"al": al_question_notes, "vp": vp_question_notes, "refmodel": refmodel_question_notes}
+AUTHOR_PAYLOADS = {sid: (lambda project, state: {"spec_decisions": spec_decisions(state)})
+                   for sid in MANAGER_CHECKS}
 
 
 def review_stage(project, state, stage_id, author, author_task, reviewers, two_way):
@@ -382,7 +427,7 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
         checks = MANAGER_CHECKS[stage_id](project, state, rnd) if stage_id in MANAGER_CHECKS else []
         if checks:
             state.add_event("manager", author, "notes",
-                            f"round {rnd}: {len(checks)} answered question(s) not in the AL yet: "
+                            f"round {rnd}: {len(checks)} answered question(s) not followed yet: "
                             + ", ".join(n["spec_ref"] for n in checks[:12])
                             + (" …" if len(checks) > 12 else ""), stage=stage_id, count=len(checks))
         if all(a["verdict"] == "approve" for _, a, _ in per_reviewer) and not checks:

@@ -10,6 +10,9 @@ Look for:
   every ID, one by one, **and every coverage row** under it: each must map to
   a named bin, cross or assertion and to a test that drives it. A SYS
   assumption must map to a constraint.
+- **Spec decisions**: every answered question (Qn) has its model behaviour,
+  the scoreboard compare that checks the DUT against the model on it, and a
+  test that reaches it, as the answer says.
 - **Covered but not checked**: an attribute with coverage but no checker
   (scoreboard compare or assertion) that would fail if the DUT did it wrong.
 - **Plan vs spec**: a planned check, model behaviour or constraint that

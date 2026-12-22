@@ -153,22 +153,27 @@ including Low at attribute level:
 ## Spec decisions (every answered question)
 
 Your task data lists `spec_decisions`: every answered question (id,
-question, answer, who decided it). **Each one must be checked by the AL**:
+question, answer, who decided it). **Each one becomes an attribute**, so that
+when the DUT and the reference model run, the scoreboard checks that they do
+the same thing on it:
 
-- A decision that defines behaviour goes into the attribute it changes, and
-  gets a coverage row with `(expected: …)` that tests exactly what the
-  answer says; cite the id in the Notes / Assumptions or Spec ref cell
-  (`Q12: …`). A new behaviour gets a new attribute.
-- A decision that only restricts the legal input space becomes a SYS
-  assumption citing the id.
-- A decision with no AL impact (wording, documentation only) is listed in a
-  final section `## Spec decisions` as `Q12 — no AL impact: <reason>`.
+- Write the decision as an attribute ("The module shall …" with exactly what
+  the answer defines), or into the attribute it changes; cite the id in its
+  Notes / Assumptions or Spec ref cell (`Q12: …`).
+- Under it, a coverage row with `(expected: …)` that states the observable
+  result the answer defines, so a checker can compare the DUT with the model.
+- A decision that only restricts the legal inputs is still an attribute
+  (what the module does with the legal inputs), plus a SYS assumption citing
+  the id for the restriction.
 - Decisions made by an agent and not yet confirmed by the engineer carry
   "to confirm with the architect (Qn)" in Notes.
+- There is no "no AL impact": a mention outside an attribute row does not
+  count.
 
-The manager checks that every id appears in the AL and sends the AL back
-until it does; it writes `docs/spec_decisions_trace.md` (each Qn and the AL
-IDs that check it).
+The manager checks that every id is cited on an attribute row (or its
+coverage rows) and sends the AL back until it is. It writes
+`docs/spec_decisions_trace.md` with each Qn, its AL attributes, and whether
+the VP and the reference model follow it.
 
 ## Quality bar
 

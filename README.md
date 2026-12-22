@@ -118,13 +118,15 @@ except the spec sign-off gate. A follow-up round applies the answers and
 answers whatever they opened, until a round finds nothing (at most
 `max_rounds`). The spec_reviewer checks that each decision has a sound reason.
 
-Every answered question must be checked in the AL: the AL author gets them
-all (`spec_decisions`) and cites each Qn on the attribute and the
-`(expected: …)` coverage row that tests it, or lists it under
-`## Spec decisions` with the reason it changes nothing. The manager checks
-each Qn is cited and sends the AL back until it is;
-`docs/spec_decisions_trace.md` (dashboard: Decisions in the AL) shows each Qn
-and the AL IDs that check it. `vmanager.py answer Qn "…"` changes any answer:
+Every answered question becomes an attribute, so that when the DUT and the
+reference model run, the scoreboard checks they do the same on it. The AL
+author cites each Qn on an attribute row with an `(expected: …)` coverage
+row (a remark elsewhere does not count); the VP gives each Qn its model
+behaviour, scoreboard compare and test; the reference model implements it
+with a `// Qn:` comment. The manager sends the AL, the VP and the model back
+until every Qn is cited; `docs/spec_decisions_trace.md` (dashboard:
+Decisions in the AL) shows each Qn with its AL attributes and VP / model
+status. `vmanager.py answer Qn "…"` changes any answer:
 the spec and the AL are reopened with the new answer as a note.
 `rules set spec_analysis self_answer=false` brings the questions back to you.
 

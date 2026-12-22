@@ -69,12 +69,17 @@ implementer".
    for the coverage rows, which bin or cross and which test. No AL ID may be
    missing; write "waived: reason" if one is not verified. SYS assumptions →
    the constraint (and the warning assertion) that holds them.
-10. **Build manifest**: every file to create: path, owning role, purpose,
+10. **Spec decisions**: for every answered question in `spec_decisions` (Qn),
+    cite the id and say: the reference-model behaviour it defines, the
+    scoreboard compare that checks the DUT against the model on it, and the
+    stimulus and test that reach it. The manager sends the VP back until every
+    Qn is cited.
+11. **Build manifest**: every file to create: path, owning role, purpose,
     dependencies. Paths must match the roles' ownership (see the project
     layout in the conventions); one sub-file list per role (`agents.f`,
     `reference_model.f`, `coverage.f`, `sequences.f`, `sva.f`, `tests.f`) and
     the order `list_full.f` includes them in.
-11. **Parameters** (with values), **open questions** (the AL's TBDs, each
+12. **Parameters** (with values), **open questions** (the AL's TBDs, each
     with its Low-priority plan), **milestones**: M1 smoke (reset and one
     transaction of each kind pass), M2 every High attribute checked and its
     coverage rows hit, M3 Medium, M4 Low and TBD.

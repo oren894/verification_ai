@@ -382,7 +382,7 @@ def _reopen_for_answer(state, q, old):
         spec["converged"] = False            # one more follow-up round applies the new answer
         spec["answered_at_last_call"] = -1
     reopened = []
-    for sid in ("spec", "al"):
+    for sid in ("spec", "al", "vp", "refmodel"):
         st = state.d["stages"].get(sid)
         if not st or not st.get("authored") or st.get("skipped"):
             continue
@@ -393,7 +393,7 @@ def _reopen_for_answer(state, q, old):
             state.d["gates"].pop(sid, None)
         reopened.append(sid)
     later = [s[0] for s in pipeline.STAGES
-             if s[0] not in ("spec", "al") and state.d["stages"].get(s[0], {}).get("status") == "done"]
+             if s[0] not in ("spec", "al", "vp", "refmodel") and state.d["stages"].get(s[0], {}).get("status") == "done"]
     if reopened:
         print(f"reopened {', '.join(reopened)} to apply the new answer")
     if later:

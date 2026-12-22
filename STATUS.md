@@ -226,7 +226,13 @@ coverage. Requirements the owner set:
   per Qn the AL does not cite, until all are cited; trace file
   `docs/spec_decisions_trace.md` and a dashboard page. Reviewers check that
   the decisions are sound (spec) and applied right (AL).
-- Changing an answer (`answer Qn`) reopens the spec and the AL with a note.
+- Every decision is an attribute: only a citation on an attribute row (or
+  its coverage rows) counts; the VP and the reference model must cite every
+  Qn too (manager notes until they do), so the scoreboard compares DUT and
+  model on each decision. Tested with stubs: section-only citations are
+  rejected until escalation, attribute rows pass; VP / model checks find the
+  missing Qn.
+- Changing an answer (`answer Qn`) reopens the spec, AL, VP and model with a note.
 - Tested with stubs: 35 + 2 questions answered alone in 3 rounds, no pause;
   the AL citing 3 of 37 is sent back with 34 notes, then approved; a changed
   answer reopens spec and AL; self_answer off still asks the engineer. Not
