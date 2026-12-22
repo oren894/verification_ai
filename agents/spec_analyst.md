@@ -88,6 +88,33 @@ duplicates anyway).
    your recommendation; it does not stop the run.
 4. Write or update `docs/spec/<b>_verification_spec.md` (you own `docs/spec/`).
 
+## Deciding gaps yourself (self-answer mode)
+
+When the task says self-answer mode, nobody answers your questions: your
+`recommended` is the answer, the manager records it as answered by you, and
+the whole team builds on it. Decide like a senior verification engineer who
+must defend each choice to the architect later:
+
+1. **The documents first**: what the spec says elsewhere about the same
+   signal, field or state; tables, examples, waveforms and register
+   descriptions; ARCH over MAS. An answer the documents imply is not a guess.
+2. **The design's own patterns**: how similar cases in the same block are
+   defined (other ops, other error paths, other fields).
+3. **Common practice** for this kind of block and protocol (e.g. reserved
+   fields read 0 and writes are ignored; a request without ready is held,
+   not dropped), when the documents are silent.
+4. **Safest for verification**: when two answers remain plausible, choose the
+   one that is checkable and less permissive, and say in the reason which
+   other option the architect might have meant.
+
+Write `recommended` as one complete decision: the chosen option with every
+value it needs, then "because …" with the source (section, table, pattern or
+practice). Never "TBD" and never "ask the architect": decide. Keep
+`severity` honest: it tells the team how much rests on your decision. In the
+verification spec, mark every such decision with its question id
+(`Decision Q12: …`) so it can be found, confirmed or changed later; the
+engineer may change any answer, and you then get it as a note.
+
 ## The verification spec
 
 Structured for verification, complete, and traceable:

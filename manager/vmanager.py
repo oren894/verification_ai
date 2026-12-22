@@ -371,13 +371,49 @@ def resolve_answer(q, text, choice=None):
     return picked or text
 
 
+def _reopen_for_answer(state, q, old):
+    """The engineer changed an answer an agent gave itself: the spec and the AL take the new one."""
+    note = {"id": f"{q['id']}-changed", "severity": "blocker", "location": q["id"],
+            "issue": f"The engineer changed the answer to {q['id']} ({q['question']}). New answer: "
+                     f"{q['answer']}. Old answer, no longer valid: {old}.",
+            "spec_ref": q["id"], "suggestion": f"Apply the new answer everywhere it matters and cite {q['id']}."}
+    spec = state.d["stages"].get("spec", {})
+    if spec and not spec.get("analysis_done"):
+        spec["converged"] = False            # one more follow-up round applies the new answer
+        spec["answered_at_last_call"] = -1
+    reopened = []
+    for sid in ("spec", "al"):
+        st = state.d["stages"].get(sid)
+        if not st or not st.get("authored") or st.get("skipped"):
+            continue
+        st.setdefault("human_notes", []).append(dict(note))
+        st["round"] = 0
+        if st.get("status") == "done":
+            st["status"] = "in_progress"
+            state.d["gates"].pop(sid, None)
+        reopened.append(sid)
+    later = [s[0] for s in pipeline.STAGES
+             if s[0] not in ("spec", "al") and state.d["stages"].get(s[0], {}).get("status") == "done"]
+    if reopened:
+        print(f"reopened {', '.join(reopened)} to apply the new answer")
+    if later:
+        print(f"note: {', '.join(later)} were built on the old answer; reject their gates or send "
+              f"notes if they must change")
+
+
 def cmd_answer(project, state, args):
     q = state.find("questions", args.id)
     args.text = resolve_answer(q, getattr(args, "text", ""), getattr(args, "choice", None))
     if not args.text:
         raise SystemExit("empty answer")
+    old = q["answer"]
     q["answer"] = args.text
     state.add_event("human", q["from_role"], "answer", f"{q['id']}: {args.text}", ref=q["id"])
+    if q.get("self_answered"):
+        q["self_answered"] = False
+        q["answered_by"] = "engineer"
+        q["changed_from"] = old
+        _reopen_for_answer(state, q, old)
     state.save()
     pipeline._append(project.path("docs", "spec_answers.md"),
                      f"## {q['id']}\n\n- Question: {q['question']}\n- Spec ref: {q.get('spec_ref') or q.get('where', '')}\n"

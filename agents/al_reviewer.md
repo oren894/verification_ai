@@ -44,6 +44,11 @@ Read the whole spec, then the AL. Look for:
   the heart of the module; nothing about NOP is High; plumbing, NaN, TBD and
   exhaustive combinations Low; no coverage row above its attribute.
 - Broken or renumbered IDs, missing spec refs.
+- **Spec decisions**: every answered question (`docs/spec_answers.md`, Qn)
+  is reflected correctly where it applies: the attribute says what the
+  answer says (not the old guess), a coverage row with `(expected: …)` tests
+  it, the id is cited; "no AL impact" only when that is true. The manager
+  checks that each id is cited; you check that it is right.
 
 Each note: `severity` (blocker = wrong or missing core behaviour; major;
 minor), `location` (AL ID or section), `issue`, `spec_ref`, `suggestion`.

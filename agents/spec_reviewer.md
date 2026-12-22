@@ -15,6 +15,12 @@ Check:
   the source section by section.
 - **Every answer applied**: each answered question appears in the decisions
   log and in the statements it affects; no statement still contradicts it.
+- **Decisions the analyst made itself** (answers marked "decided by
+  spec_analyst" in `docs/spec_answers.md`): each has a reason with a source
+  (section, table, pattern or common practice), does not contradict any
+  source document, and is the checkable, less permissive choice when the
+  documents allow two. A decision against the documents is a blocker; a weak
+  reason is major, with the better answer in `suggestion`.
 - **Closed**: no "TBD", "etc.", "as needed", "should" where a rule is meant;
   open items are only the questions still unanswered, each marked
   `OPEN (Qn)` with the working recommendation.

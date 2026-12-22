@@ -158,6 +158,7 @@ NAV = [
     ("Overview", [("/", "Progress"), ("/agents", "Agents")]),
     ("Documents", [("/doc?name=spec", "Verification spec"), ("/doc?name=al", "Attribute list"),
                    ("/doc?name=vp", "Verification plan"), ("/doc?name=spec_questions", "Questions"),
+                   ("/doc?name=spec_decisions_trace", "Decisions in the AL"),
                    ("/doc?name=decisions", "Decisions")]),
     ("Review", [("/reviews", "Reviews"), ("/bugs", "RTL bugs"), ("/supervision", "Supervisor")]),
     ("Setup", [("/rules", "Rules"), ("/runs", "Agent runs")]),
@@ -569,6 +570,8 @@ DOCS = {"spec": ("Verification spec", "Our closed spec: source documents + your 
         "al": ("Attribute list", "Every behaviour verification must prove, with its implementation and check status."),
         "vp": ("Verification plan", "How each attribute is proven: stimulus, checker, coverage, test."),
         "spec_questions": ("Questions", "Holes and ambiguities the agents raised, with your answers."),
+        "spec_decisions_trace": ("Decisions in the AL", "Every answered question, who decided it, and "
+                                 "the AL IDs that check it."),
         "spec_answers": ("Answers", "Your answers, binding like the spec."),
         "decisions": ("Decisions", "Sign-offs, escalation decisions and rule changes.")}
 
@@ -576,6 +579,7 @@ DOCS = {"spec": ("Verification spec", "Our closed spec: source documents + your 
 def doc_page(project, name):
     paths = {"spec": project.derived_spec_file(), "al": project.al_file(), "vp": project.vp_file(),
              "spec_questions": project.path("docs", "spec_questions.md"),
+             "spec_decisions_trace": project.path("docs", "spec_decisions_trace.md"),
              "spec_answers": project.path("docs", "spec_answers.md"),
              "decisions": project.path("docs", "decisions.md")}
     path = paths.get(name)
@@ -760,6 +764,7 @@ def write_static(project, state):
         ("al", "Attribute list", _main(doc_page(project, "al"))),
         ("vp", "Verification plan", _main(doc_page(project, "vp"))),
         ("questions", "Questions", _main(doc_page(project, "spec_questions"))),
+        ("trace", "Decisions in the AL", _main(doc_page(project, "spec_decisions_trace"))),
         ("decisions", "Decisions", _main(doc_page(project, "decisions"))),
         ("reviews", "Reviews", _main(reviews_page(state, project))),
         ("bugs", "RTL bugs", _main(bugs_page(state, project, static=True))),

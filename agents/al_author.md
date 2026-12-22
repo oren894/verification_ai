@@ -150,6 +150,26 @@ including Low at attribute level:
   exhaustive combinations). Nothing about NOP is High.
 - A coverage row's priority is **never higher** than its attribute's.
 
+## Spec decisions (every answered question)
+
+Your task data lists `spec_decisions`: every answered question (id,
+question, answer, who decided it). **Each one must be checked by the AL**:
+
+- A decision that defines behaviour goes into the attribute it changes, and
+  gets a coverage row with `(expected: …)` that tests exactly what the
+  answer says; cite the id in the Notes / Assumptions or Spec ref cell
+  (`Q12: …`). A new behaviour gets a new attribute.
+- A decision that only restricts the legal input space becomes a SYS
+  assumption citing the id.
+- A decision with no AL impact (wording, documentation only) is listed in a
+  final section `## Spec decisions` as `Q12 — no AL impact: <reason>`.
+- Decisions made by an agent and not yet confirmed by the engineer carry
+  "to confirm with the architect (Qn)" in Notes.
+
+The manager checks that every id appears in the AL and sends the AL back
+until it does; it writes `docs/spec_decisions_trace.md` (each Qn and the AL
+IDs that check it).
+
 ## Quality bar
 
 - **Complete**: every requirement, rule, register field, state transition,

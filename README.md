@@ -106,6 +106,28 @@ as the binding spec, with the source documents as background.
 `spec_analysis` (`max_rounds`, `max_questions_per_round`, `max_gaps`,
 `blocking_severities`); off = start from the AL as before.
 
+### Self-answer mode (default)
+
+Rule `spec_analysis.self_answer` (on by default): the spec analysis runs
+alone. The spec_analyst answers every question itself, with the reason and
+its source (the documents first, then the block's own patterns, then common
+practice, then the checkable, less permissive choice). Every question and its
+answer is written to `docs/spec_questions.md` and `docs/spec_answers.md`
+("decided by spec_analyst, not yet confirmed by you"); nothing waits for you
+except the spec sign-off gate. A follow-up round applies the answers and
+answers whatever they opened, until a round finds nothing (at most
+`max_rounds`). The spec_reviewer checks that each decision has a sound reason.
+
+Every answered question must be checked in the AL: the AL author gets them
+all (`spec_decisions`) and cites each Qn on the attribute and the
+`(expected: …)` coverage row that tests it, or lists it under
+`## Spec decisions` with the reason it changes nothing. The manager checks
+each Qn is cited and sends the AL back until it is;
+`docs/spec_decisions_trace.md` (dashboard: Decisions in the AL) shows each Qn
+and the AL IDs that check it. `vmanager.py answer Qn "…"` changes any answer:
+the spec and the AL are reopened with the new answer as a note.
+`rules set spec_analysis self_answer=false` brings the questions back to you.
+
 ## The AL — in the team's format and by its rules
 
 The AL follows the team's AL practice (`agents/al_author.md`): one section per

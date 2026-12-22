@@ -78,6 +78,13 @@ def absorb(project, state, role_name, answer):
                             ref=same["id"])
             continue
         item = state.add_question(role_name, q)
+        if role_name in ("spec_analyst", "spec_reviewer") and self_answering(project):
+            _append(project.path("docs", "spec_questions.md"),
+                    f"## {item['id']} — from {role_name}, answered by itself\n\n"
+                    f"- Question: {q['question']}\n- Spec ref: {q['spec_ref']}\n"
+                    f"- **Answer ({role_name}):** {q['assumption']}\n")
+            _record_self_answer(project, state, item, q["assumption"])
+            continue
         state.add_event(role_name, "human", "question",
                         f"{item['id']}{' (BLOCKING)' if q['blocking'] else ''}: {q['question']}",
                         ref=item["id"])
@@ -240,6 +247,75 @@ def discuss(project, state, stage_id, rnd, r1, r2, notes1, notes2):
     return final
 
 
+# ---------------------------------------------------------------------------
+# Every answered question must reach the AL
+# ---------------------------------------------------------------------------
+def spec_decisions(state):
+    """Every answered question: what the AL must reflect (by its id)."""
+    return [{"id": q["id"], "question": q["question"], "answer": q["answer"],
+             "where": q.get("where") or q.get("spec_ref", ""),
+             "decided_by": q["from_role"] if q.get("self_answered") else "engineer"}
+            for q in state.d["questions"] if q.get("answer") is not None]
+
+
+def question_trace(project, state):
+    """{Q id: [AL IDs whose rows cite it]}; 'section' when cited outside an attribute's rows."""
+    path = project.al_file()
+    text = open(path).read() if os.path.exists(path) else ""
+    trace, current = {}, None
+    for line in text.splitlines():
+        if line.lstrip().startswith("|"):
+            first = line.strip().strip("|").split("|")[0].strip()
+            if re.match(r"^[A-Z][A-Z0-9_]*-\d+\S*$", first):
+                current = first          # an attribute row
+            elif first:
+                current = None           # a header, a separator or another table
+        else:                            # an empty first cell keeps the attribute (coverage row)
+            current = None
+        for qid in re.findall(r"\bQ\d+\b", line):
+            where = trace.setdefault(qid, [])
+            if (current or "section") not in where:
+                where.append(current or "section")
+    return trace
+
+
+def al_question_notes(project, state, rnd):
+    """Manager notes for answered questions the AL does not cite yet."""
+    write_question_trace(project, state)
+    trace = question_trace(project, state)
+    notes = []
+    for d in spec_decisions(state):
+        if d["id"] not in trace:
+            notes.append({
+                "id": f"al-q{rnd}-{d['id']}", "severity": "major", "location": f"AL, decision {d['id']}",
+                "issue": f"{d['id']} is answered but the AL does not cite it. Question: {d['question']} "
+                         f"Answer: {d['answer']}",
+                "spec_ref": d["id"],
+                "suggestion": f"Reflect the answer in the attribute(s) and coverage row(s) it changes and "
+                              f"cite {d['id']} there (Notes / Assumptions or Spec ref), with an "
+                              f"`(expected: …)` coverage row when it defines behaviour; or list it in "
+                              f"the AL's 'Spec decisions' section with the reason it changes nothing."})
+    return notes
+
+
+def write_question_trace(project, state):
+    """docs/spec_decisions_trace.md: every answered question and the AL IDs that check it."""
+    trace = question_trace(project, state)
+    lines = ["# Spec decisions in the AL", "",
+             "Written by the manager: every answered question, who decided it, and where the AL "
+             "checks it.", "", "| Q | Decided by | Answer | In the AL |", "|---|---|---|---|"]
+    for d in spec_decisions(state):
+        where = ", ".join(trace.get(d["id"], [])) or "**missing**"
+        ans = str(d["answer"]).replace("|", "/").replace("\n", " ")[:160]
+        lines.append(f"| {d['id']} | {d['decided_by']} | {ans} | {where} |")
+    with open(project.path("docs", "spec_decisions_trace.md"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+MANAGER_CHECKS = {"al": al_question_notes}
+AUTHOR_PAYLOADS = {"al": lambda project, state: {"spec_decisions": spec_decisions(state)}}
+
+
 def review_stage(project, state, stage_id, author, author_task, reviewers, two_way):
     st = state.stage(stage_id)
     max_rounds = project.rule("review").get("max_rounds", 3)
@@ -249,7 +325,8 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
         for src in STAGE_INPUTS.get(stage_id, []):
             state.add_event(src, author, "input", f"{stage_id}: works from {src}'s output",
                             stage=stage_id)
-        call(project, state, author, AUTHOR_TASKS[author_task], "author", label=stage_id)
+        payload = AUTHOR_PAYLOADS[stage_id](project, state) if stage_id in AUTHOR_PAYLOADS else None
+        call(project, state, author, AUTHOR_TASKS[author_task], "author", payload, label=stage_id)
         for r in reviewers:
             state.add_event(author, r, "handoff", f"{stage_id} ready for review", stage=stage_id)
         st["authored"] = True
@@ -302,7 +379,13 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
                                 f"round {rnd}: {answer['verdict']}, {len(notes)} note(s)",
                                 stage=stage_id, count=max(1, len(notes)))
 
-        if all(a["verdict"] == "approve" for _, a, _ in per_reviewer):
+        checks = MANAGER_CHECKS[stage_id](project, state, rnd) if stage_id in MANAGER_CHECKS else []
+        if checks:
+            state.add_event("manager", author, "notes",
+                            f"round {rnd}: {len(checks)} answered question(s) not in the AL yet: "
+                            + ", ".join(n["spec_ref"] for n in checks[:12])
+                            + (" …" if len(checks) > 12 else ""), stage=stage_id, count=len(checks))
+        if all(a["verdict"] == "approve" for _, a, _ in per_reviewer) and not checks:
             leftovers = [n for _, _, ns in per_reviewer for n in ns]
             if leftovers:
                 call(project, state, author,
@@ -312,11 +395,13 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
             state.save()
             return
 
-        if two_way and len(per_reviewer) == 2:
+        pair = two_way and len(per_reviewer) == 2 and any(ns for _, _, ns in per_reviewer)
+        if pair:
             notes = discuss(project, state, stage_id, rnd, per_reviewer[0][0],
                             per_reviewer[1][0], per_reviewer[0][2], per_reviewer[1][2])
         else:
             notes = [n for _, _, ns in per_reviewer for n in ns]
+        notes = notes + checks
 
         if st["round"] >= max_rounds and all(n.get("severity") == "minor" for n in notes):
             # Only minor notes left at the limit: the author applies what is right, the stage ends.
@@ -334,7 +419,7 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
                      f"review still requests changes after {max_rounds} fix rounds",
                      {"open_notes": notes, "history": st["history"][-1:]})
 
-        if two_way and len(per_reviewer) == 2:
+        if pair:
             state.add_event(per_reviewer[0][0], author, "notes",
                             f"round {rnd}: agreed list of {len(notes)} note(s) from both reviewers",
                             stage=stage_id, count=max(1, len(notes)))
@@ -371,6 +456,11 @@ ANALYZE_TASKS = {
               "and update the decisions log and the open items. Ask nothing: return no gaps; a hole "
               "you still see goes into the open items with your recommendation."),
 }
+SELF_ANSWER_TASK = (" Self-answer mode (rule spec_analysis.self_answer): nobody answers your questions "
+                    "but you. For every gap, `recommended` IS the answer the team will build on: write "
+                    "it as a complete decision (the chosen option, with any value it needs) followed by "
+                    "\"because …\" with your reason (see your role: deciding gaps yourself). Every later "
+                    "agent and the AL follow these answers.")
 SEVERITY_ORDER = {"critical": 0, "major": 1, "minor": 2}
 
 
@@ -414,6 +504,42 @@ def _ask_gap(project, state, g, blocking):
                     f"{q['id']} ({g['severity']}): {g['question']}", stage="spec", ref=q["id"])
 
 
+def self_answering(project):
+    rule = project.rule("spec_analysis")
+    return rule.get("enabled", True) and rule.get("self_answer", False)
+
+
+def _record_self_answer(project, state, q, answer, reason=""):
+    """The question is answered by the agent itself: written down, never waits for the engineer."""
+    q["answer"] = answer
+    q["self_answered"] = True
+    q["blocking"] = False
+    q["answered_by"] = q["from_role"]
+    _append(project.path("docs", "spec_answers.md"),
+            f"## {q['id']} (decided by {q['from_role']}, not yet confirmed by you)\n\n"
+            f"- Question: {q['question']}\n- Spec ref: {q.get('spec_ref') or q.get('where', '')}\n"
+            f"- **Answer:** {answer}\n" + (f"- Reason: {reason}\n" if reason else ""))
+    state.add_event(q["from_role"], q["from_role"], "answer",
+                    f"{q['id']} answered by itself: {answer}"[:300], stage="spec", ref=q["id"])
+
+
+def _self_answer_gap(project, state, g):
+    q = state.add_question("spec_analyst", {
+        "question": g["question"], "spec_ref": g["where"], "where": g["where"],
+        "assumption": g["recommended"], "blocking": False,
+        "category": g["category"], "severity": g["severity"], "issue": g["issue"],
+        "why": g["why_it_matters"], "options": g["options"],
+        "recommended": g["recommended"]})
+    _append(project.path("docs", "spec_questions.md"),
+            f"## {q['id']} ({g['severity']}, {g['category']}) — from spec_analyst, answered by itself\n\n"
+            f"- Where: {g['where']}\n- Gap: {g['issue']}\n- Why it matters: {g['why_it_matters']}\n"
+            f"- Question: {g['question']}\n"
+            + "".join(f"  - Option {i}: {o}\n" for i, o in enumerate(g["options"], 1))
+            + f"- **Answer (spec_analyst):** {g['recommended']}\n"
+            f"- Change it with: `vmanager.py answer {q['id']} \"...\"`\n")
+    _record_self_answer(project, state, q, g["recommended"])
+
+
 def _migrate_spec_stage(state, st):
     """Projects stopped by the old round limit: its escalation fired on questions the engineer had
     not seen yet. Withdraw it, and let the open questions be answered like any other."""
@@ -455,6 +581,16 @@ def spec_stage(project, state):
     batch = int(rule.get("max_questions_per_round", 15))
     blocking = set(rule.get("blocking_severities", ["critical", "major"]))
     queue = st.setdefault("gap_queue", [])
+    self_answer = self_answering(project)
+    if self_answer and queue:  # switched on with gaps still queued: decide them now
+        for g in queue:
+            _self_answer_gap(project, state, g)
+        del queue[:]
+    if self_answer:
+        for q in state.d["questions"]:
+            if q["from_role"] in ("spec_analyst", "spec_reviewer") and q["answer"] is None:
+                _record_self_answer(project, state, q, q.get("recommended") or q.get("assumption") or "")
+        state.save()
     while not st.get("analysis_done"):
         check_pause(state)  # unanswered blocking questions stop here until you answer
         mine = [q for q in state.d["questions"] if q["from_role"] == "spec_analyst"]
@@ -482,7 +618,8 @@ def spec_stage(project, state):
                            for q in mine if q["answer"] is None],
             "known_questions": [{k: q.get(k) for k in ("id", "question", "where")} for q in mine],
         }
-        answer = call(project, state, "spec_analyst", ANALYZE_TASKS[mode].format(rnd=rnd), "analyze",
+        task = ANALYZE_TASKS[mode].format(rnd=rnd) + (SELF_ANSWER_TASK if self_answer and mode != "apply" else "")
+        answer = call(project, state, "spec_analyst", task, "analyze",
                       payload, label=f"spec:{mode}{rnd}")
         st["analysis_round"] = rnd
         st["answered_at_last_call"] = answered
@@ -493,8 +630,18 @@ def spec_stage(project, state):
             else:
                 gaps.append(g)
         gaps.sort(key=lambda g: SEVERITY_ORDER.get(g["severity"], 3))
-        queue.extend(gaps)
         new_blocking = sum(1 for g in gaps if g["severity"] in blocking)
+        if self_answer:  # the analyst decides every gap itself; nothing waits for the engineer
+            for g in gaps:
+                _self_answer_gap(project, state, g)
+            if gaps:
+                state.add_event("manager", "human", "note",
+                                f"round {rnd}: {len(gaps)} question(s) answered by the spec_analyst "
+                                f"itself (docs/spec_answers.md); change any with vmanager.py answer",
+                                stage="spec")
+            new_blocking = len(gaps)  # any new answer gets one more round to apply it
+        else:
+            queue.extend(gaps)
         st.setdefault("analysis", []).append({"round": rnd, "mode": mode, "new_questions": len(gaps),
                                               "new_blocking": new_blocking, "dropped": dropped,
                                               "summary": answer.get("summary", ""),
@@ -506,7 +653,7 @@ def spec_stage(project, state):
                             stage="spec")
         if mode == "apply" or new_blocking == 0:
             st["converged"] = True
-        if mode == "followup" and rnd >= max_rounds and new_blocking:
+        if mode == "followup" and rnd >= max_rounds and new_blocking and not self_answer:
             state.add_event("manager", "human", "note",
                             f"round {rnd} still found {new_blocking} blocking gap(s); after these are "
                             f"answered the analysis stops asking (rule spec_analysis.max_rounds)", stage="spec")

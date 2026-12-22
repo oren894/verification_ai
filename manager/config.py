@@ -64,7 +64,15 @@ DEFAULT_RULES = {
                                 "batches of max_questions_per_round; later rounds only ask what your "
                                 "answers opened; after max_rounds question rounds it asks nothing more.",
                        "max_rounds": 4, "max_questions_per_round": 15, "max_gaps": 80,
-                       "blocking_severities": ["critical", "major"]},
+                       "blocking_severities": ["critical", "major"],
+                       "self_answer": True,
+                       "self_answer_about": "self_answer on: the spec_analyst answers every question "
+                                            "itself (its recommended option, with the reason), writes "
+                                            "each question and answer in docs/spec_questions.md and "
+                                            "docs/spec_answers.md, and nothing waits for you; you can "
+                                            "still change any answer (vmanager.py answer Qn). The AL "
+                                            "must cite every answered question (Qn), and the manager "
+                                            "sends back the AL until it does."},
     "dut_bugs":       {"enabled": True, "kind": "enforced",
                        "about": "Failing tests: the failure_analyst finds whose bug it is (environment, "
                                 "RTL, spec); every RTL-bug claim is challenged by the failure_reviewer; "

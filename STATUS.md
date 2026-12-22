@@ -217,6 +217,21 @@ coverage. Requirements the owner set:
   `sva_reviewer`) check the same lists. Paths, ownership, tasks and schemas
   are unchanged. Tested: every role's prompt loads. Not tested on a real run.
 
+## Added: spec analysis on its own, every answer checked in the AL
+
+- `spec_analysis.self_answer` (default on): the spec_analyst answers its own
+  questions (and the spec_reviewer's), all written to spec_questions.md and
+  spec_answers.md; follow-up rounds until nothing new; no question waits.
+- The AL author gets every answered question; the manager adds a major note
+  per Qn the AL does not cite, until all are cited; trace file
+  `docs/spec_decisions_trace.md` and a dashboard page. Reviewers check that
+  the decisions are sound (spec) and applied right (AL).
+- Changing an answer (`answer Qn`) reopens the spec and the AL with a note.
+- Tested with stubs: 35 + 2 questions answered alone in 3 rounds, no pause;
+  the AL citing 3 of 37 is sent back with 34 notes, then approved; a changed
+  answer reopens spec and AL; self_answer off still asks the engineer. Not
+  tested on a real spec.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.
