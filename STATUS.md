@@ -348,6 +348,17 @@ coverage. Requirements the owner set:
 - Diagram row bands: dashed white frames.
 - Test: `DocPageTests`. 49 tests pass on 3.13 and 3.9.
 
+## Added: block diagrams in the VP style
+
+- `manager/diagram_blocks.py`: `group … [kind]:` with described boxes, `box`
+  without frame, `row`, `under X` (column), arrows `-> ..> <-> -- ..` with
+  `{kind}` and labels, `edge kind: text` legend. Orthogonal rounded routes,
+  anchors spread per side, side entry into stacks, detours around boxes,
+  arrows between rows through the row gap; reference model under the DUT by
+  default. vp_author writes this format.
+- Tests: BlockDiagramTests, ModelUnderDutTests. All pass on 3.13 and 3.9.
+- Not done: busy diagrams (20+ arrows) still get crowded in the row gap.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

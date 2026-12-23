@@ -258,13 +258,21 @@ def legend(text):
 
 
 def figure(text):
-    """The HTML for a ```diagram block: the SVG in a card, the legend, the source on demand."""
+    """The HTML for a ```diagram block: the SVG in a card, the legend, the source on demand.
+    Blocks with `group` / `box` lines are drawn as a block diagram (diagram_blocks), others as rows."""
+    import diagram_blocks
+    if diagram_blocks.is_blocks(text):
+        drawing, leg = diagram_blocks.svg(text)
+    else:
+        drawing, leg = svg(text), legend(text)
     return ("<figure class='vai-diagram' style='margin:14px 0;padding:14px;background:#fff;border:1px solid #e2e8f0;"
-            "border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)'>" + svg(text) + legend(text)
+            "border-radius:14px;box-shadow:0 1px 2px rgba(15,23,42,.04)'>" + drawing + leg
             + "<details style='margin-top:6px'><summary style='font-size:12px;color:#94a3b8;cursor:pointer'>"
             "Diagram source</summary><pre>" + html.escape(text) + "</pre></details></figure>")
 
 
 if __name__ == "__main__":
     import sys
-    sys.stdout.write(svg(sys.stdin.read()))
+    import diagram_blocks
+    src = sys.stdin.read()
+    sys.stdout.write(diagram_blocks.svg(src)[0] if diagram_blocks.is_blocks(src) else svg(src))

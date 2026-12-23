@@ -434,3 +434,45 @@ class DocPageTests(unittest.TestCase):
         self.assertIn("<span class='idp'>CTR-CNT-001</span>", page)
         self.assertIn("blockquote class='assume'", page)
         self.assertIn("<th>Tests</th>", page)                                    # at a glance
+
+
+class BlockDiagramTests(unittest.TestCase):
+    SRC = ("title: t\ngroup Stimulus [sequence]:\n  Virtual sequence | builds + runs\n"
+           "group Agents [master]:\n  Driver | drives apb\n  Monitor | apb_item\n"
+           "box DUT - ctr [dut] | APB slave | counter\nrow\ngroup Model [model]:\n  Reference model | cycle level\n"
+           "Virtual sequence -> Driver {stimulus}\nDriver -> DUT - ctr {stimulus} : APB\n"
+           "Monitor ..> Reference model {stream} : items\nedge stream: Streams to the model\n")
+
+    def test_groups_boxes_lines_arrows_legend(self):
+        import diagram
+        import diagram_blocks
+        self.assertTrue(diagram_blocks.is_blocks(self.SRC))
+        svg, leg = diagram_blocks.svg(self.SRC)
+        for s in ("Stimulus", "Virtual sequence", "builds + runs", "APB slave", "stroke-dasharray=\"5 4\"",
+                  "marker-end=\"url(#mstimulus)\"", ">APB<", ">items<"):
+            self.assertIn(s, svg)
+        self.assertIn("Streams to the model", leg)
+        self.assertIn("Input agents", leg)
+        fig = diagram.figure(self.SRC)
+        self.assertIn("vai-diagram", fig)
+
+    def test_old_row_format_still_drawn(self):
+        import diagram
+        self.assertIn("vai-diagram", diagram.figure("row A: x [master]\nrow B: y [dut]\nx -> y : if\n"))
+
+
+class ModelUnderDutTests(unittest.TestCase):
+    def centre(self, svg, title):
+        import re
+        m = re.search(r'<text x="([\d.]+)"[^>]*font-weight="700"[^>]*>' + re.escape(title) + '<', svg)
+        return float(m.group(1))
+
+    def test_reference_model_in_the_dut_column(self):
+        import diagram_blocks
+        src = ("group A [sequence]:\n  Seq | s\ngroup B [master]:\n  Driver | d\nbox DUT - x [dut] | core\n"
+               "group C [scoreboard]:\n  SB | s\nrow\ngroup Checks [check]:\n  SVA | a\n"
+               "group Model [model]:\n  Reference model | m\nDriver -> DUT - x\nReference model -> SB\n")
+        svg, _ = diagram_blocks.svg(src)
+        self.assertAlmostEqual(self.centre(svg, "DUT - x"), self.centre(svg, "Reference model"), delta=1)
+        svg2, _ = diagram_blocks.svg(src.replace("group Checks [check]:", "group Checks [check] under Seq:"))
+        self.assertAlmostEqual(self.centre(svg2, "Seq"), self.centre(svg2, "SVA"), delta=1)

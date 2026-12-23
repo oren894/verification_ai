@@ -175,6 +175,13 @@ printable document with the cover on its own page; "Download .md" the source.
 
 ### Architecture diagrams
 
+The VP's architecture is a block diagram (`manager/diagram_blocks.py`): groups
+of boxes, each box with a title and 1–4 lines on what it does, arrows at right
+angles coloured by kind (stimulus, output, scoreboard, model, streams dashed),
+a legend of box colours and arrow kinds. The reference model sits under the
+DUT (`group Model [model] under <DUT>:`). The older one-line-per-row format is
+still drawn.
+
 The VP's architecture is a ```` ```diagram ```` block (rows, nodes with a
 kind, labelled arrows; format in `manager/diagram.py`) that the dashboard
 draws as a picture: layers, coloured boxes per kind, arrows with port names, a

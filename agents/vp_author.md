@@ -15,29 +15,60 @@ implementer".
    timing, arithmetic, concurrency), and the verification strategy in one
    paragraph (constrained-random with a reference model, plus directed corner
    tests, plus assertions on the ports).
-2. **Environment architecture**: a diagram as a ```` ```diagram ```` block
-   (the dashboard and the site draw it as a picture; never ASCII box art),
-   then one paragraph per component. Format, one line each:
+2. **Environment architecture**: a block diagram as a ```` ```diagram ````
+   block (the dashboard and the site draw it; never ASCII art), then one
+   paragraph per component. Make it **specific**: every box says what that
+   component is and does in 1–4 short lines (its role, the signals or items it
+   handles, what it sends where), not just its name. Format:
 
    ```
    title: <block> environment
-   row Test: ctrl_test [test], ctrl_generation_parameters [config]
-   row Stimulus: ctrl_virtual_sequence [sequence], ctrl_virtual_sequencer [sequence]
-   row Agents: apb_agent [master], axi_agent [master], stage_agent [reactive], irq_agent [passive]
-   row DUT: ipu_ctrl [dut]
-   row Checking: ctrl_reference_model [model], ctrl_scoreboard ×4 [scoreboard], ctrl_coverage [coverage], ctrl_port_sva [sva]
-   ctrl_test -> ctrl_virtual_sequence : starts
-   apb_agent <-> ipu_ctrl : ctrl_apb_if
-   apb_agent -> ctrl_reference_model : cycle_export
-   ctrl_reference_model -> ctrl_scoreboard ×4 : expected
+   group Stimulus [sequence]:
+     Virtual sequence | program kind · test type | builds + loads + runs
+     Generation parameters [config] | weights · knobs | gap probability
+   group APB agent (master) [master]:
+     Sequencer | pulls apb items from the active sequence
+     Driver | psel / penable / pwrite / paddr / pwdata | honours pready wait states
+     Monitor | every transfer -> apb_item | to RM + APB scoreboard
+   box DUT - <block> [dut] | APB slave | <main internal parts, one per line>
+   group Output agents [slave]:
+     Bus agent | monitor-only | <bus> every cycle -> bus_item
+   group Scoreboards [scoreboard]:
+     Bus scoreboard | 4 buses / cycle | predicted vs observed
+     Coverage subscriber [coverage] | metadata from the model | <crosses>
+   row
+   group Model [model] under DUT - <block>:
+     Reference model | cycle-accurate | <state it keeps>
+   box TB top [tb] | clk / rst | vif to the agents
+   Sequencer -> Driver {stimulus}
+   Driver -> DUT - <block> {stimulus} : APB
+   DUT - <block> -> Bus agent {output} : buses
+   Monitor ..> Reference model {stream} : apb items
+   Reference model -> Bus scoreboard {model} : predicted
+   Bus agent -> Bus scoreboard {scoreboard}
+   edge stimulus: Stimulus / APB flow
+   edge stream: Streams to the reference model
    ```
 
-   Rows go top to bottom (test, stimulus, agents, DUT, checking), at most 6
-   nodes a row; kinds: dut, master, slave, reactive, passive, test, config,
-   sequence, sync, model, scoreboard, coverage, sva, if. Arrows `->`, both
-   ways `<->`, plain `--`; the label is the port or interface. Put the main
-   data paths in it (15–25 arrows), not every connection; the paragraphs give
-   the rest. One paragraph per
+   - `group Title [kind]:` then its boxes, one per indented line:
+     `Box title [kind] | line | line`; `box Title [kind] | lines` is a box
+     with no frame (the DUT, the TB top). Groups go left to right in data-flow
+     order (stimulus, input agents, DUT, output agents, scoreboards); `row`
+     starts a second row (model, checks, probes, TB top). The reference
+     model goes **under the DUT** (same column: what the design does above,
+     what the model predicts below): `group Model [model] under <DUT box
+     title>:`; `under <box or group title>` places any group in that column.
+   - Kinds (colours): sequence, config, master (input agents), dut, slave
+     (output / monitor agents), model, scoreboard, coverage, check (SVA,
+     watchdog), tb.
+   - Arrows name boxes by title: `->` data, `..>` side streams (dashed),
+     `<->` both ways; `{kind}` is the arrow's colour and legend entry
+     (stimulus, output, scoreboard, model, stream, coverage, stall, …), name
+     each with an `edge kind: text` line; `: label` is the port or item.
+   - Every component of the environment is a box; every analysis connection
+     an arrow. 4–6 groups in the first row, at most 5 boxes per group.
+
+   One paragraph per
    component: what it observes or drives, what it sends where, through which
    analysis port. The RTL is hidden from the team: everything is observed at
    the DUT's ports.
