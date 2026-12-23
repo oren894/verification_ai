@@ -433,7 +433,7 @@ class DocPageTests(unittest.TestCase):
         self.assertIn("<p>The block counts events (<span class='qref'", page)   # one paragraph, Q pill
         self.assertIn("<span class='idp'>CTR-CNT-001</span>", page)
         self.assertIn("blockquote class='assume'", page)
-        self.assertIn("<th>Tests</th>", page)                                    # at a glance
+        self.assertIn(">Tests</th>", page)                                    # at a glance
 
 
 class BlockDiagramTests(unittest.TestCase):
@@ -512,7 +512,8 @@ class PlainSiteTests(unittest.TestCase):
         self.assertIn("<span class='tag v'>✓ Yes</span>", page)
         self.assertIn("<span class='tag x'>✗ Not yet</span>", page)
         self.assertIn("en=1 for 1000 cycles", page)
-        self.assertIn("<th>Rules</th>", page)
+        self.assertIn(">Rules</th>", page)
+        self.assertIn("things the block must do", page)
         self.assertIn("abbr class='gl'", page)          # a glossary word explained on hover
 
     def test_questions_page_three_groups_and_keep(self):

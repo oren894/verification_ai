@@ -24,7 +24,8 @@ CSS = """
 .cover .acts a{font-size:12.5px;color:#1f4e89;border:1px solid #c5d3e8;border-radius:4px;padding:5px 12px;text-decoration:none}
 .cover .acts a:hover{background:#f3f6fb}
 .glance{margin:0 0 24px}.glance td{text-align:center;font-size:20px;font-weight:700;color:#1f4e89}
-.glance td.warn{color:#b45309}.glance th{text-align:center}
+.glance td.warn{color:#b45309}
+.glance td small{display:block;font-size:11.5px;font-weight:400;color:#64748b;line-height:1.3;margin-top:3px}.glance th{text-align:center}
 .sheet .prose{font-size:16px;color:#1f2733}
 .sheet .prose h3{background:#1f4e89;color:#fff;font-size:18.5px;font-weight:700;margin:30px 0 12px;
   padding:7px 10px;border:0;border-radius:0;scroll-margin-top:12px;letter-spacing:0}
@@ -181,11 +182,14 @@ def summary(name, md):
                 high += c[4].lower() == "high"
                 impl += c[6].upper() in ("V", "✓")
                 chk += c[7].upper() in ("V", "✓")
-        return [("Groups", len(secs), "", False), ("Rules", attrs, "", False),
-                ("Test situations", cases, "", False), ("High priority", high, "", False),
-                ("Built", f"{impl}/{attrs}" if attrs else "0", "", False),
-                ("Checked", f"{chk}/{attrs}" if attrs else "0", "", False),
-                ("Spec answers used", len(qs), "", False), ("To confirm", tbd, "", tbd > 0)]
+        return [("Groups", len(secs), "sections of the list (SYS, one per area)", False),
+                ("Rules", attrs, "things the block must do (with a priority)", False),
+                ("Test situations", cases, "coverage cases the tests must create", False),
+                ("High priority", high, "rules the block cannot work without", False),
+                ("Built", f"{impl}/{attrs}" if attrs else "0", "rules the test bench already checks (V)", False),
+                ("Checked", f"{chk}/{attrs}" if attrs else "0", "rules whose coverage was really reached (V)", False),
+                ("Spec answers used", len(qs), "questions (Qn) whose answer is used here", False),
+                ("To confirm", tbd, "TBD or assumptions still to confirm", tbd > 0)]
     return [("Sections", len(secs), "", False), ("Questions cited", len(qs), "", False),
             ("Pending / TBD", tbd, "", tbd > 0)]
 
@@ -335,9 +339,11 @@ def hero(title, name, md, rel, gate, project=None, mtime=None):
         meta.append(_t.strftime("%d %B %Y, %H:%M", _t.localtime(mtime)))
     meta.append(rel)
     stats = summary(name, md)
-    glance = ("<div class='twrap glance'><table><thead><tr>" + "".join(f"<th>{html.escape(k)}</th>" for k, *_ in stats)
+    glance = ("<div class='twrap glance'><table><thead><tr>"
+              + "".join(f"<th title='{html.escape(h, quote=True)}'>{html.escape(k)}</th>" for k, _, h, _ in stats)
               + "</tr></thead><tbody><tr>"
-              + "".join(f"<td class='{'warn' if w else ''}'>{v}</td>" for _, v, _, w in stats)
+              + "".join(f"<td class='{'warn' if w else ''}'>{v}" + (f"<small>{html.escape(h)}</small>" if h else "")
+                        + "</td>" for _, v, h, w in stats)
               + "</tr></tbody></table></div>")
     return (f"<div class='cover'><h1>{html.escape(first.group(1) if first else title)}</h1>"
             f"<div class='l1'>{html.escape(l1)}</div>"
