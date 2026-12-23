@@ -206,6 +206,8 @@ CLARIFY = _obj({
         "recommendation_reason": STR,
         "terms": _arr(_obj({"term": STR, "meaning": STR})),
         "maybe_answered_in_spec": STR,
+        "how_to_apply": STR,
+        "setting": _obj({"rule_id": STR, "key": STR, "value": STR}),
     })),
 })
 

@@ -59,6 +59,22 @@ if role == "question_writer":
         sys.exit(1)
     qs = []
     for q in payload["questions"]:
+        if q.get("kind") in ("rule_change", "escalation"):
+            single = q.get("kind") == "rule_change" and os.environ.get("FAKE_SETTING")
+            qs.append(dict(id=q["id"], title=f"Plain title {q['id']}",
+                           plain_question=f"Should we allow it? ({q['id']} explained)",
+                           background="The agent tried something and was stopped.", spec_quote="",
+                           example="before: 15 runs; after: one regression", why_it_matters="run time",
+                           options=[dict(text="Yes, allow it", meaning="one regression",
+                                         consequence="same checks, less work"),
+                                    dict(text="No, keep it", meaning="15 runs", consequence="slower")],
+                           recommended_option=1, recommendation_reason="It saves runs.", terms=[],
+                           maybe_answered_in_spec="",
+                           how_to_apply=("One setting: run_limits max_jobs_per_call=40" if single else
+                                         "A change in manager/vai_sim.py by the maintainer"),
+                           setting=(dict(rule_id="run_limits", key="max_jobs_per_call", value="40") if single
+                                    else dict(rule_id="", key="", value=""))))
+            continue
         opts = q.get("options") or ["hold the value", "clear to 0"]
         if os.environ.get("FAKE_CLARIFY_SHORT"):
             opts = opts[:1]
@@ -72,7 +88,8 @@ if role == "question_writer":
                        options=[dict(text=f"plain {o}", meaning=f"the design does {o}",
                                      consequence=f"we check {o}") for o in opts],
                        recommended_option=rec, recommendation_reason="Because the spec implies it.",
-                       terms=[dict(term="CNT", meaning="the count register")], maybe_answered_in_spec=""))
+                       terms=[dict(term="CNT", meaning="the count register")], maybe_answered_in_spec="",
+                       how_to_apply="", setting=dict(rule_id="", key="", value="")))
     out(dict(summary="explained", questions=qs))
 
 
@@ -82,6 +99,14 @@ if "agree" in props:
     out(dict(summary="ok", agree=True, objections=[]))
 if "verdict" in props:
     out(dict(summary="ok", verdict="approve", previous_notes=[], notes=[], **COMMON))
+if role == "al_author" and os.environ.get("FAKE_AL_FAIL"):
+    print(json.dumps({"is_error": True, "subtype": "error_max_turns", "result": "ran out of turns"}))
+    sys.exit(1)
+if role == "al_author" and os.environ.get("FAKE_RC") and not os.path.exists(os.environ["FAKE_RC"]):
+    open(os.environ["FAKE_RC"], "w").close()
+    COMMON = dict(COMMON, rule_change_requests=[dict(
+        rule_id="run_limits", proposed_change="Let regress accept --plusargs",
+        reason="the reduced config needs +define+CTRL_REDUCED_CONFIG")])
 if role == "al_author":
     os.makedirs("docs/al", exist_ok=True)
     with open("docs/al/ctr_attribute_list.md", "w") as f:

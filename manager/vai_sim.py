@@ -3,7 +3,7 @@
 
     vai_sim.py --project DIR compile
     vai_sim.py --project DIR run --test NAME [--seed N] [--coverage] [--plusargs "+A=1 +B"]
-    vai_sim.py --project DIR regress --tests T1,T2 [--seeds 5] [--coverage]
+    vai_sim.py --project DIR regress --tests T1,T2 [--seeds 5] [--coverage] [--plusargs "+define+X +A=1"]
     vai_sim.py --project DIR coverage
 
 How jobs are launched comes from the project's `eda` rule (`vmanager.py rules
@@ -338,6 +338,9 @@ def main(argv=None):
     p.add_argument("--tests", required=True)
     p.add_argument("--seeds", type=int, default=3)
     p.add_argument("--coverage", action="store_true")
+    p.add_argument("--plusargs", default="",
+                   help="added to every job of the regression, as with run (e.g. +define+X for a "
+                        "configuration: each job compiles its own build)")
     sub.add_parser("coverage")
     args = ap.parse_args(argv)
 

@@ -109,7 +109,20 @@ class State:
                            f"{opts}{rec}"
                            f"\n      answer with: vmanager.py answer {q['id']} \"...\" (or an option number)")
         for rc in self.d["rule_changes"]:
-            if rc["status"] == "pending":
+            if rc["status"] == "pending" and rc.get("clear"):
+                c = rc["clear"]
+                st = c.get("setting")
+                out.append(f"{rc['id']} {c.get('title') or 'rule change'} (asked by {rc['from_role']}): "
+                           f"{c.get('plain_question')}"
+                           + "".join(f"\n        {i}. {o['text']} — {o['meaning']}"
+                                     + ("   <- recommended" if c.get("recommended_option") == i else "")
+                                     for i, o in enumerate(c.get("options") or [], 1))
+                           + f"\n      what yes takes: {c.get('how_to_apply') or '-'}"
+                           + (f"\n      yes: vmanager.py rule-change {rc['id']} apply   "
+                              f"(sets {st['rule_id']}.{st['key']} = {st['value']})" if st else
+                              f"\n      yes, once done: vmanager.py rule-change {rc['id']} applied")
+                           + f"\n      no:  vmanager.py rule-change {rc['id']} rejected \"why\"")
+            elif rc["status"] == "pending":
                 out.append(f"{rc['id']} rule change proposed by {rc['from_role']} on rule "
                            f"'{rc['rule_id']}': {rc['proposed_change']} (reason: {rc['reason']})"
                            f"\n      change it with `vmanager.py rules ...` if you agree, then: "
@@ -119,7 +132,14 @@ class State:
                 out.append(f"{b['id']} suspected RTL bug: {b['title']}  (report {b.get('report', '')})"
                            f"\n      decide with: vmanager.py bug {b['id']} confirm | reject \"why\"")
         for e in self.d["escalations"]:
-            if e["status"] == "open":
+            if e["status"] == "open" and e.get("clear"):
+                c = e["clear"]
+                out.append(f"{e['id']} escalation in {e['stage']}: {c.get('plain_question') or e['what']}"
+                           + "".join(f"\n        {i}. {o['text']} — {o['meaning']}"
+                                     + ("   <- recommended" if c.get("recommended_option") == i else "")
+                                     for i, o in enumerate(c.get("options") or [], 1))
+                           + f"\n      decide with: vmanager.py resolve {e['id']} <option number | \"decision\">")
+            elif e["status"] == "open":
                 out.append(f"{e['id']} escalation in stage {e['stage']}: {e['what']}"
                            f"\n      details: .vai/escalations/{e['id']}.md"
                            f"\n      decide with: vmanager.py resolve {e['id']} \"decision\"")

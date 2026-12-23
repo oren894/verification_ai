@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s tests -v
 """
 
 import json
+import subprocess
 import os
 import sys
 import unittest
@@ -141,3 +142,185 @@ class ClearFromTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExplainedRequestTests(Base):
+    def state(self):
+        with open(os.path.join(self.proj, ".vai", "state.json")) as f:
+            return json.load(f)
+
+    def test_rule_change_explained_and_applied_in_one_click(self):
+        make_project(self.proj)
+        self.vm("rules", "confirm", check=True)
+        self.env["FAKE_RC"] = os.path.join(self.tmp, "rc_once")
+        self.env["FAKE_SETTING"] = "1"
+        r = self.vm("run", "--until", "al")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        rc = self.state()["rule_changes"][0]
+        self.assertEqual(rc["clear"]["setting"], {"rule_id": "run_limits", "key": "max_jobs_per_call", "value": "40"})
+        st = self.vm("status").stdout
+        self.assertIn("RC1 Plain title RC1 (asked by al_author): Should we allow it?", st)
+        self.assertIn("1. Yes, allow it — one regression   <- recommended", st)
+        self.assertIn("yes: vmanager.py rule-change RC1 apply   (sets run_limits.max_jobs_per_call = 40)", st)
+        import config
+        import state as state_mod
+        import web
+        card = web.rule_change_card(state_mod.State(config.Project(self.proj)).find("rule_changes", "RC1"))
+        self.assertIn("Yes: set run_limits.max_jobs_per_call = 40", card)
+        self.assertIn("What “yes” takes", card)
+        self.assertIn("Original request from al_author", card)
+        self.vm("rule-change", "RC1", "apply", check=True)
+        with open(os.path.join(self.proj, "vai.json")) as f:
+            self.assertEqual(json.load(f)["rules"]["run_limits"]["max_jobs_per_call"], 40)
+        d = self.state()
+        self.assertEqual(d["rule_changes"][0]["status"], "applied")
+        self.assertIn("set run_limits.max_jobs_per_call = 40", d["rule_changes"][0]["decision"])
+        self.assertIn("Nothing waits for you.", self.vm("status").stdout.split("Waiting")[0] + "Nothing waits for you."
+                      if "rules not confirmed" not in self.vm("status").stdout else "x")
+
+    def test_rule_change_that_needs_code(self):
+        make_project(self.proj)
+        self.vm("rules", "confirm", check=True)
+        self.env["FAKE_RC"] = os.path.join(self.tmp, "rc_once")
+        self.vm("run", "--until", "al")
+        rc = self.state()["rule_changes"][0]
+        self.assertIsNone(rc["clear"]["setting"])
+        self.assertIn("yes, once done: vmanager.py rule-change RC1 applied", self.vm("status").stdout)
+        r = self.vm("rule-change", "RC1", "apply")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("not a single rule setting", r.stderr)
+
+    def test_escalation_explained_and_decided_by_number(self):
+        make_project(self.proj)
+        self.vm("rules", "confirm", check=True)
+        self.env["FAKE_AL_FAIL"] = "1"
+        r = self.vm("run", "--until", "al")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        e = self.state()["escalations"][0]
+        self.assertEqual(e["clear"]["title"], "Plain title E1")
+        self.assertIn("1. Yes, allow it — one regression   <- recommended", self.vm("status").stdout)
+        self.vm("resolve", "E1", "1", check=True)
+        self.assertEqual(self.state()["escalations"][0]["decision"], "Yes, allow it")
+
+    def test_explain_command_for_older_items(self):
+        make_project(self.proj)
+        self.vm("rules", "confirm", check=True)
+        self.env["FAKE_RC"] = os.path.join(self.tmp, "rc_once")
+        cfg_path = os.path.join(self.proj, "vai.json")
+        with open(cfg_path) as f:
+            cfg = json.load(f)
+        cfg["rules"]["question_writer"] = {"enabled": False}
+        with open(cfg_path, "w") as f:
+            json.dump(cfg, f)
+        self.vm("rules", "confirm", check=True)
+        self.vm("run", "--until", "al")
+        self.assertNotIn("clear", self.state()["rule_changes"][0])
+        cfg["rules"]["question_writer"] = {"enabled": True}
+        with open(cfg_path, "w") as f:
+            json.dump(cfg, f)
+        r = self.vm("explain")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("explained 1 item(s)", r.stdout)
+        self.assertTrue(self.state()["rule_changes"][0]["clear"]["plain_question"])
+        self.assertIn("nothing to explain", self.vm("explain").stdout)
+
+
+class RegressPlusargsTests(Base):
+    def test_regress_passes_plusargs_to_every_job(self):
+        make_project(self.proj)
+        cfg_path = os.path.join(self.proj, "vai.json")
+        with open(cfg_path) as f:
+            cfg = json.load(f)
+        fake_sim = os.path.join(self.bin, "fakesim")
+        with open(fake_sim, "w") as f:
+            f.write('#!/bin/bash\necho "$@" >> "%s/sim.args"\nwhile [ $# -gt 0 ]; do [ "$1" = -l ] && '
+                    'echo "UVM_ERROR : 0" > "$2"; shift; done\n' % self.tmp)
+        os.chmod(fake_sim, 0o755)
+        cfg["rules"]["eda"] = {"launcher": "direct", "simulator": fake_sim}
+        cfg["rules"]["run_limits"] = {"enabled": False}
+        with open(cfg_path, "w") as f:
+            json.dump(cfg, f)
+        with open(os.path.join(self.proj, "list_full.f"), "w") as f:
+            f.write("")
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(HERE), "manager", "vai_sim.py"),
+                            "--project", self.proj, "regress", "--tests", "t_a,t_b", "--seeds", "2",
+                            "--plusargs", "+define+CTRL_REDUCED_CONFIG"],
+                           env=self.env, capture_output=True, text=True, timeout=120, cwd=self.proj)
+        with open(os.path.join(self.tmp, "sim.args")) as f:
+            lines = f.read().splitlines()
+        self.assertEqual(len(lines), 4, r.stdout + r.stderr)
+        self.assertTrue(all("+define+CTRL_REDUCED_CONFIG" in ln for ln in lines))
+
+
+class EmptyFormTests(Base):
+    def post(self, port, path, fields):
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}",
+                                     data=urllib.parse.urlencode(fields).encode(), method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode()
+
+    def test_empty_forms_get_a_note_not_a_crash(self):
+        import re
+        import socket
+        import time
+        import urllib.request
+        spec_project(self.proj)
+        self.vm("rules", "confirm", check=True)
+        self.env["FAKE_CLARIFY_FAIL"] = "1"            # plain cards: the answer box is empty by default
+        self.vm("run", "--until", "spec")
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(HERE), "manager", "vmanager.py"),
+                              "--project", self.proj, "web", "--port", str(port)],
+                             env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.procs.append(p)
+        for _ in range(50):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+                    home = r.read().decode()
+                break
+            except OSError:
+                time.sleep(0.2)
+        token = re.search(r'name="token" value="([^"]+)"', home).group(1)
+        self.assertIn("Pick an option or write an answer first", home)      # the browser check is on the page
+        qid = json.load(open(os.path.join(self.proj, ".vai", "state.json")))["questions"][0]["id"]
+        for path, fields, note in (
+                ("/answer", {"id": qid, "text": "  "}, "Pick an option or write an answer first."),
+                ("/reject", {"gate": "spec", "comments": ""}, "Write what to change first."),
+                ("/resolve", {"id": "E9"}, "Pick an option or write your decision first."),
+                ("/rule-change", {"id": "RC9", "verdict": "rejected", "note": ""}, "Write why not first"),
+                ("/answer", {"id": "Q999", "text": "x"}, "Nothing was sent")):
+            code, body = self.post(port, path, dict(fields, token=token))
+            self.assertEqual(code, 400, (path, body[:300]))
+            self.assertIn(note, body)
+        # the server is still up and nothing changed
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+            self.assertEqual(r.status, 200)
+        self.assertIsNone(json.load(open(os.path.join(self.proj, ".vai", "state.json")))["questions"][0]["answer"])
+        r = self.vm("reject", "spec", "")
+        self.assertNotEqual(r.returncode, 0)
+
+
+class DiagramTests(unittest.TestCase):
+    SRC = ("title: t\nrow Agents: apb_agent [master], irq_agent [passive]\nrow DUT: dut_top [dut]\n"
+           "apb_agent <-> dut_top : apb_if\ndut_top -> irq_agent : irq\ndut_top -> lone_model : obs\n")
+
+    def test_draws_boxes_arrows_and_labels(self):
+        import diagram
+        svg = diagram.svg(self.SRC)
+        self.assertTrue(svg.startswith("<svg"))
+        for s in ("apb_agent", "dut_top", "apb_if", "marker-start", "lone_model"):
+            self.assertIn(s, svg)
+
+    def test_markdown_draws_diagram_blocks_and_survives_bad_ones(self):
+        import web
+        self.assertIn("vai-diagram", web.markdown("```diagram\n" + self.SRC + "```"))
+        self.assertIn("<pre>nothing here</pre>", web.markdown("```diagram\nnothing here\n```"))

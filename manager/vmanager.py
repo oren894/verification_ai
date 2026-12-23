@@ -486,6 +486,8 @@ def cmd_approve(project, state, args):
 
 
 def cmd_reject(project, state, args):
+    if not str(getattr(args, "comments", "") or "").strip():
+        raise SystemExit("write what to change: reject GATE \"comments\"")
     st = state.stage(args.gate)
     st["status"] = "in_progress"
     st["human_notes"] = [{"id": f"{args.gate}-human-{len(st.get('history', [])) + 1}",
@@ -571,6 +573,15 @@ def cmd_answer(project, state, args):
 
 def cmd_resolve(project, state, args):
     e = state.find("escalations", args.id)
+    choice = getattr(args, "choice", None)
+    opts = (e.get("clear") or {}).get("options") or []
+    if not choice and str(getattr(args, "text", "")).strip().isdigit() and opts:
+        choice, args.text = args.text.strip(), ""      # `resolve E2 1`: option 1
+    if choice and str(choice).isdigit() and 1 <= int(choice) <= len(opts):
+        picked = opts[int(choice) - 1]["text"]
+        args.text = picked + (f" — {args.text}" if getattr(args, "text", "") else "")
+    if not getattr(args, "text", ""):
+        raise SystemExit("empty decision")
     e["status"], e["decision"] = "resolved", args.text
     state.add_event("human", _stage_author(e["stage"].split(":")[0]) or "manager", "decision",
                     f"{e['id']}: {args.text}", stage=e["stage"].split(":")[0], ref=e["id"])
@@ -631,10 +642,62 @@ def cmd_bug(project, state, args):
     print(f"{b['id']} {b['status']}")
 
 
+def apply_rule_setting(project, state, rc):
+    """`rule-change RCn apply`: set the one setting the question_writer found, then mark it applied.
+    The rules stay confirmed if they were: this change is the one the engineer just accepted."""
+    st = (rc.get("clear") or {}).get("setting")
+    if not st:
+        raise SystemExit(f"{rc['id']} is not a single rule setting: make the change, then "
+                         f"`rule-change {rc['id']} applied`")
+    if st["rule_id"] not in project.cfg["rules"]:
+        raise SystemExit(f"unknown rule {st['rule_id']}")
+    was_confirmed = state.d.get("rules_confirmed") == project.rules_fingerprint()
+    old = project.cfg["rules"][st["rule_id"]].get(st["key"])
+    project.raw.setdefault("rules", {}).setdefault(st["rule_id"], {})[st["key"]] = _parse_value(st["value"])
+    project.save()
+    project = Project(project.root)
+    if was_confirmed:
+        confirm_rules(project, state)
+    print(f"rule {st['rule_id']}: {st['key']} = {st['value']} (was {old!r})")
+    return f"set {st['rule_id']}.{st['key']} = {st['value']} (was {old!r})"
+
+
+def explain_now(project, state):
+    """Explain the waiting items now (question_writer), without a run. Returns (rc, message)."""
+    lock, live, _why = runlock.status(project, max_age_s=0)
+    if live and lock.get("state") == "running":
+        return runlock.REFUSED, ("a runner is running agents now; it explains new items itself. "
+                                 "Try again when it waits.")
+    waiting = ([q for q in state.d["questions"] if q["answer"] is None]
+               + [r for r in state.d["rule_changes"] if r["status"] == "pending"]
+               + [e for e in state.d["escalations"] if e["status"] == "open"])
+    for it in waiting:                   # a second try for items whose explanation failed before
+        it.pop("clear_failed", None)
+    rule = project.cfg["rules"].get("question_writer", {})
+    todo = pipeline._to_explain(project, state, rule)
+    if not todo:
+        return 0, "nothing to explain"
+    pipeline.clarify_questions(project, state)
+    failed = [it["id"] for it in todo if it.get("clear_failed")]
+    return (1 if failed else 0), (f"explained {len(todo) - len(failed)} item(s)"
+                                  + (f"; failed: {', '.join(failed)}" if failed else ""))
+
+
+def cmd_explain(project, state, args):
+    rc, msg = explain_now(project, state)
+    print(msg)
+    return rc
+
+
 def cmd_rule_change(project, state, args):
     rc = state.find("rule_changes", args.id)
+    if args.verdict == "apply":
+        done = apply_rule_setting(project, state, rc)
+        args.verdict, args.note = "applied", ((args.note or "") + f" [{done}]").strip()
     if args.verdict not in ("applied", "rejected"):
-        raise SystemExit("verdict must be applied or rejected")
+        raise SystemExit("verdict must be apply, applied or rejected")
+    if args.verdict == "rejected" and not str(getattr(args, "note", "") or "").strip():
+        raise SystemExit("write why not: it is sent to the agent")
     rc["status"], rc["decision"] = args.verdict, args.note or ""
     state.add_event("human", rc["from_role"], "rule_change", f"{rc['id']} {args.verdict}: {args.note or ''}",
                     ref=rc["id"])
@@ -713,7 +776,7 @@ def main(argv=None):
     p = sub.add_parser("answer", help='answer Qn "text" | answer Qn 2 (option 2) | answer Qn ok (recommended)')
     p.add_argument("id")
     p.add_argument("text")
-    p = sub.add_parser("resolve")
+    p = sub.add_parser("resolve", help='resolve En "decision" | resolve En 2 (option 2 of the explanation)')
     p.add_argument("id")
     p.add_argument("text")
     p = sub.add_parser("web", help="serve the dashboard; --share: on the internal network (VPN), password required")
@@ -732,7 +795,8 @@ def main(argv=None):
     p.add_argument("id", nargs="?")
     p.add_argument("action", nargs="?")
     p.add_argument("note", nargs="?")
-    p = sub.add_parser("rule-change")
+    sub.add_parser("explain", help="explain the waiting questions, rule changes and escalations now (question_writer)")
+    p = sub.add_parser("rule-change", help='rule-change RCn apply (one-click setting) | applied | rejected "why"')
     p.add_argument("id")
     p.add_argument("verdict")
     p.add_argument("note", nargs="?")
@@ -762,7 +826,7 @@ def main(argv=None):
                "approve": cmd_approve, "reject": cmd_reject, "answer": cmd_answer,
                "resolve": cmd_resolve, "rule-change": cmd_rule_change,
                "site": cmd_site, "supervision": cmd_supervision, "bug": cmd_bug,
-               "limits": cmd_limits, "submit": cmd_submit}[args.cmd]
+               "limits": cmd_limits, "submit": cmd_submit, "explain": cmd_explain}[args.cmd]
     return handler(project, state, args) or 0
 
 

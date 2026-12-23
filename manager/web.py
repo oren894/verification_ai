@@ -98,12 +98,20 @@ def markdown(md, anchors=False, toc=None):
     while i < len(lines):
         line = lines[i]
         if line.startswith("```"):
+            lang = line[3:].strip().lower()
             block = []
             i += 1
             while i < len(lines) and not lines[i].startswith("```"):
                 block.append(lines[i])
                 i += 1
-            out.append("<pre>" + html.escape("\n".join(block)) + "</pre>")
+            drawn = None
+            if lang == "diagram":
+                try:
+                    import diagram
+                    drawn = diagram.figure("\n".join(block))
+                except Exception:  # a broken block is shown as text, never breaks the page
+                    drawn = None
+            out.append(drawn or "<pre>" + html.escape("\n".join(block)) + "</pre>")
         elif re.match(r"#{1,6} ", line):
             level = len(line.split(" ")[0])
             text = line[level + 1:].strip()
@@ -287,6 +295,7 @@ def page(title, body, nav_items=None, refresh=None, active=None, project=None, s
             f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{html.escape(title)}</title><style>{CSS}</style></head><body{attrs}>"
             f"<div class='shell'>{side}<main class='main'>{body}</main></div>"
+            + f"<script>{NEED_JS}</script>"
             + (f"<script>{LIVE_JS}</script>" if live else "") + "</body></html>")
 
 
@@ -302,6 +311,54 @@ def header(title, sub="", crumb="", right=""):
 
 def empty(title, text):
     return f"<div class='card'><div class='empty'><b>{html.escape(title)}</b>{text}</div></div>"
+
+
+# Forms that need something filled in: stopped in the browser with a short note (the card stays),
+# and checked again on the server (EMPTY_NOTE).
+NEED_JS = r"""
+document.addEventListener('submit', function (ev) {
+  var f = ev.target, a = f.getAttribute('action') || '';
+  var v = f.querySelector('input[name=verdict]');
+  var msg = {'/answer': 'Pick an option or write an answer first.',
+             '/resolve': 'Pick an option or write your decision first.',
+             '/reject': 'Write what to change first.'}[a];
+  if (a === '/rule-change' && v && v.value === 'rejected') msg = 'Write why not first (it is sent to the agent).';
+  if (!msg) return;
+  var ok = !!f.querySelector('input[type=radio]:checked');
+  f.querySelectorAll('textarea, input[type=text]').forEach(function (t) { if (t.value.trim()) ok = true; });
+  if (ok) return;
+  ev.preventDefault();
+  var n = f.querySelector('.need-note');
+  if (!n) { n = document.createElement('div'); n.className = 'need-note';
+            n.style.cssText = 'color:#b91c1c;font-size:13px;margin-top:6px;font-weight:600'; f.appendChild(n); }
+  n.textContent = msg;
+}, true);
+"""
+
+EMPTY_NOTE = {"answer": "Pick an option or write an answer first.",
+              "resolve": "Pick an option or write your decision first.",
+              "reject": "Write what to change first.",
+              "rule-change": "Write why not first (it is sent to the agent)."}
+
+
+def empty_form(action, fields):
+    """The note to show when a form that needs content came empty, else None."""
+    if action in ("answer", "resolve"):
+        filled = fields.get("text", "").strip() or fields.get("choice", "").strip()
+    elif action == "reject":
+        filled = fields.get("comments", "").strip()
+    elif action == "rule-change" and fields.get("verdict") == "rejected":
+        filled = fields.get("note", "").strip()
+    else:
+        return None
+    return None if filled else EMPTY_NOTE[action]
+
+
+def note_page(project, msg, status=400):
+    return page("Not sent", header("Nothing was sent", "", "Overview")
+                + f"<div class='card warn'><p><b>{html.escape(msg)}</b></p><p class='muted small'>"
+                  "Nothing changed.</p><a class='btn' href='javascript:history.back()'>← Back to the card</a></div>",
+                active="/", project=project)
 
 
 def form(action, fields, button, secondary=False, danger=False):
@@ -483,22 +540,29 @@ def waiting(project, state, static=False):
         if b["status"] == "suspected":
             cards.append(bug_card(b, compact=True))
     for e in state.d["escalations"]:
-        if e["status"] == "open":
+        if e["status"] == "open" and e.get("clear"):
+            cards.append(escalation_card(e))
+        elif e["status"] == "open":
             cards.append(
                 f"<div class='card alert'><div class='card-h'><h3>{e['id']} · escalation in "
                 f"{html.escape(e['stage'])}</h3>{chip('escalated', 'red')}</div>"
                 f"<p>{_inline(e['what'])}</p><details><summary>Details</summary>"
                 f"<pre>{html.escape(json.dumps(e['details'], indent=2)[:6000])}</pre></details>"
+                + form("/explain", [], "Explain this in plain words", secondary=True)
                 + form("/resolve", [("id", "hidden", e["id"]), ("text", "textarea", "Your decision (sent to the author)")],
                        "Resolve") + "</div>")
     for rc in state.d["rule_changes"]:
-        if rc["status"] == "pending":
+        if rc["status"] == "pending" and rc.get("clear"):
+            cards.append(rule_change_card(rc))
+        elif rc["status"] == "pending":
             cards.append(
                 f"<div class='card warn'><div class='card-h'><h3>{rc['id']} · rule change proposed</h3>"
                 f"{chip(rc['rule_id'], 'violet')}</div>"
                 f"<p>{_inline(rc['proposed_change'])}</p><p class='muted small'>By {rc['from_role']} — "
                 f"{_inline(rc['reason'])}</p><p class='muted small'>If you agree, change the rule "
-                f"(<a href='/rules'>Rules</a> or the CLI), then mark it applied.</p><div class='actions'>"
+                f"(<a href='/rules'>Rules</a> or the CLI), then mark it applied.</p>"
+                + form("/explain", [], "Explain this in plain words", secondary=True)
+                + "<div class='actions'>"
                 + form("/rule-change", [("id", "hidden", rc["id"]), ("verdict", "hidden", "applied"),
                                         ("note", "text", "Note")], "Mark applied")
                 + form("/rule-change", [("id", "hidden", rc["id"]), ("verdict", "hidden", "rejected"),
@@ -569,6 +633,93 @@ def bugs_page(state, project=None, static=False):
     body += f"<div class='stats'>{stats}</div>"
     body += "".join(bug_card(b, static=static) for b in sorted(bugs, key=lambda b: (order.get(b["status"], 9), b["id"])))
     return page("RTL bugs", body, active="/bugs", project=project, state=state)
+
+
+def _explained(c):
+    """Background, quote, example, why, terms of an explained item."""
+    out = ""
+    if c.get("background"):
+        out += f"<p style='margin:6px 0'>{_inline(c['background'])}</p>"
+    if c.get("spec_quote"):
+        out += (f"<blockquote style='margin:8px 0;padding:6px 12px;border-left:3px solid #94a3b8;"
+                f"background:#f8fafc;color:#334155'>{_inline(c['spec_quote'])}</blockquote>")
+    out += "<dl class='kv'>"
+    for key, name in (("example", "Example"), ("why_it_matters", "Why it matters"),
+                      ("maybe_answered_in_spec", "Maybe already in the spec")):
+        if c.get(key):
+            out += f"<dt>{name}</dt><dd style='font-family:inherit;font-size:13.5px'>{_inline(c[key])}</dd>"
+    if c.get("terms"):
+        out += ("<dt>Terms</dt><dd style='font-family:inherit;font-size:13.5px'>"
+                + "<br>".join(f"<code>{html.escape(t['term'])}</code> — {_inline(t['meaning'])}" for t in c["terms"])
+                + "</dd>")
+    return out + "</dl>"
+
+
+def _option_rows(c):
+    rows = ""
+    for i, o in enumerate(c.get("options") or [], 1):
+        rec = chip("recommended", "blue") if c.get("recommended_option") == i else ""
+        hi = " style='border-color:#3b82f6;background:#eff6ff'" if rec else ""
+        rows += (f"<div class='opt'{hi}>"
+                 f"<span><b>{i}. {_inline(o['text'])}</b><br><span class='small'>{_inline(o['meaning'])}</span>"
+                 f"<br><span class='muted small'>For verification: {_inline(o['consequence'])}</span></span>"
+                 f"<span class='rec'>{rec}</span></div>")
+    if c.get("recommendation_reason"):
+        rows += f"<p class='small' style='margin:6px 0'><b>Why this recommendation:</b> {_inline(c['recommendation_reason'])}</p>"
+    return rows
+
+
+def rule_change_card(rc):
+    """A rule change request in plain words: what would change, what yes and no mean, what yes takes;
+    a one-click Apply when it is exactly one setting."""
+    c = rc["clear"]
+    st = c.get("setting")
+    head = (f"<div class='card warn' dir='auto'><div class='card-h'><div><span class='id'>{html.escape(rc['id'])}</span> "
+            f"<b>{_inline(c.get('title') or 'Rule change')}</b> <span class='muted small'>asked by "
+            f"{html.escape(rc['from_role'])} · rule {html.escape(rc['rule_id'])}</span></div>"
+            f"{chip('decide', 'amber')}</div>"
+            f"<h3 style='font-size:16.5px;margin:4px 0 8px'>{_inline(c.get('plain_question') or rc['proposed_change'])}</h3>")
+    how = (f"<div class='card' style='margin:10px 0;background:#f8fafc'><b>What “yes” takes:</b> "
+           f"{_inline(c.get('how_to_apply') or '—')}</div>")
+    if st:
+        yes = form("/rule-change", [("id", "hidden", rc["id"]), ("verdict", "hidden", "apply"),
+                                    ("note", "text", "Note (optional)")],
+                   f"✓ Yes: set {html.escape(st['rule_id'])}.{html.escape(st['key'])} = {html.escape(st['value'])}")
+    else:
+        yes = form("/rule-change", [("id", "hidden", rc["id"]), ("verdict", "hidden", "applied"),
+                                    ("note", "text", "Note (optional)")], "✓ Yes, it is done")
+    no = form("/rule-change", [("id", "hidden", rc["id"]), ("verdict", "hidden", "rejected"),
+                               ("note", "text", "Why not (sent to the agent)")], "No, keep it as it is", secondary=True)
+    orig = (f"<details style='margin-top:8px'><summary class='muted small'>Original request from "
+            f"{html.escape(rc['from_role'])}</summary><dl class='kv'><dt>Change</dt><dd style='font-family:inherit'>"
+            f"{_inline(rc['proposed_change'])}</dd><dt>Reason</dt><dd style='font-family:inherit'>"
+            f"{_inline(rc['reason'])}</dd></dl></details>")
+    return head + _explained(c) + _option_rows(c) + how + f"<div class='actions'>{yes}{no}</div>" + orig + "</div>"
+
+
+def escalation_card(e):
+    """An escalation in plain words: the decision needed, the options as ready-made decisions."""
+    c = e["clear"]
+    inner = (f'<input type="hidden" name="token" value="{TOKEN}">'
+             f'<input type="hidden" name="id" value="{html.escape(e["id"])}">')
+    for i, o in enumerate(c.get("options") or [], 1):
+        checked = " checked" if c.get("recommended_option") == i else ""
+        star = chip("recommended", "blue") if checked else ""
+        inner += (f"<label class='opt'><input type='radio' name='choice' value='{i}'{checked}>"
+                  f"<span><b>{_inline(o['text'])}</b><br><span class='small'>{_inline(o['meaning'])}</span>"
+                  f"<br><span class='muted small'>For verification: {_inline(o['consequence'])}</span></span>"
+                  f"<span class='rec'>{star}</span></label>")
+    if c.get("recommendation_reason"):
+        inner += f"<p class='small' style='margin:6px 0'><b>Why this recommendation:</b> {_inline(c['recommendation_reason'])}</p>"
+    inner += ("<label class='f'>Your own decision, or detail to add (optional)</label>"
+              "<textarea name='text' rows='2'></textarea>")
+    return (f"<div class='card alert' dir='auto'><div class='card-h'><div><span class='id'>{html.escape(e['id'])}</span> "
+            f"<b>{_inline(c.get('title') or 'Escalation')}</b> <span class='muted small'>stage "
+            f"{html.escape(e['stage'])}</span></div>{chip('escalated', 'red')}</div>"
+            f"<h3 style='font-size:16.5px;margin:4px 0 8px'>{_inline(c.get('plain_question') or e['what'])}</h3>"
+            + _explained(c) + f'<form method="post" action="/resolve">{inner}<button>Decide {html.escape(e["id"])}</button></form>'
+            f"<details style='margin-top:8px'><summary class='muted small'>Original escalation</summary>"
+            f"<p>{_inline(e['what'])}</p><pre>{html.escape(json.dumps(e['details'], indent=2)[:6000])}</pre></details></div>")
 
 
 def question_card(q):
@@ -650,7 +801,7 @@ def question_card(q):
         if q.get("assumption"):
             ctx += f"<p class='muted small'>Working assumption meanwhile: {_inline(q['assumption'])}</p>"
         inner += "<label class='f'>Answer</label><textarea name='text' rows='3' required></textarea>"
-    orig = ""
+    orig = "" if c else form("/explain", [], "Explain this in plain words", secondary=True)
     if c:
         orig = (f"<details style='margin-top:8px'><summary class='muted small'>Original question from "
                 f"{html.escape(q['from_role'])}</summary><dl class='kv'>"
@@ -1049,18 +1200,38 @@ def make_handler(project_root, commands, gate=None):
             action = self.path.lstrip("/")
             fields.setdefault("text", "")
             args = types.SimpleNamespace(**fields)
+            if action == "explain":   # explain the waiting items now (one question_writer run)
+                import vmanager
+                rc, msg = vmanager.explain_now(project, state)
+                self._send(page("Explain", header("Explain", "The question writer explains what waits for you.",
+                                                  "Overview")
+                                + f"<div class='card{' alert' if rc else ''}'><p>{html.escape(msg)}</p>"
+                                  "<a class='btn' href='/'>Back to progress →</a></div>", active="/",
+                                project=project), 200 if rc == 0 else 409)
+                return
             if action == "submit":   # the Start run button: a grid job, only when pressed
                 import vmanager
                 rc, msg = vmanager.submit(project, wait=True)
                 self._send(submit_page(project, rc, msg), 200 if rc == 0 else 409)
                 return
-            if action == "rules-confirm":
-                args = types.SimpleNamespace(action="confirm", args=[])
-                commands["rules"](project, state, args)
-            elif action in commands:
-                commands[action](project, state, args)
-            else:
-                self._send(page("Not found", "<p>Unknown action.</p>"), 404)
+            empty = empty_form(action, fields)
+            if empty:
+                self._send(note_page(project, empty), 400)
+                return
+            try:
+                if action == "rules-confirm":
+                    args = types.SimpleNamespace(action="confirm", args=[])
+                    commands["rules"](project, state, args)
+                elif action in commands:
+                    commands[action](project, state, args)
+                else:
+                    self._send(page("Not found", "<p>Unknown action.</p>"), 404)
+                    return
+            except (SystemExit, KeyError, ValueError, TypeError, IndexError) as e:
+                # a refused or incomplete form: say why, never drop the connection
+                msg = str(e.code if isinstance(e, SystemExit) else e) or "This form could not be used."
+                msg = {"empty answer": EMPTY_NOTE["answer"], "empty decision": EMPTY_NOTE["resolve"]}.get(msg, msg)
+                self._send(note_page(project, msg), 400)
                 return
             self.send_response(303)
             acted = action in ("approve", "reject", "answer", "resolve", "bug", "rule-change", "rules-confirm")

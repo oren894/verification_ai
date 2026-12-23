@@ -55,6 +55,9 @@ internet:
   `window.VAI_FACTS`. **Every status, count and percent on the site is
   rendered from it in the browser**, so the site stays correct between your
   runs. Never copy a status into the HTML as text.
+- A ```` ```diagram ```` block in the VP is drawn by
+  `python3 <verification_ai>/manager/diagram.py < block.txt > site/arch.svg`
+  (or show the same SVG inline); never redraw it as ASCII.
 - Copy spec diagrams you show into `site/spec/` (Write the SVG text; for
   binary images link to the original path).
 

@@ -133,6 +133,22 @@ question_writer language=Hebrew`, names stay as in the spec),
 `include_self_answered` (also explain the answers agents gave themselves),
 `batch_size`.
 
+The question writer also explains **rule change requests** (what would change,
+what yes and no mean, and what "yes" takes: a one-click button when it is one
+setting, `rule-change RCn apply`; otherwise who must change what) and
+**escalations** (the decision needed, with ready-made options:
+`resolve En 2`). Items raised before it existed: `vmanager.py explain`, or the
+"Explain this in plain words" button on the card. Empty forms are not sent:
+the card says what is missing.
+
+### Architecture diagrams
+
+The VP's architecture is a ```` ```diagram ```` block (rows, nodes with a
+kind, labelled arrows; format in `manager/diagram.py`) that the dashboard
+draws as a picture: layers, coloured boxes per kind, arrows with port names, a
+legend. `python3 manager/diagram.py < block.txt > arch.svg` gives the SVG for
+the site or slides.
+
 ### Self-answer mode (default)
 
 Rule `spec_analysis.self_answer` (on by default): the spec analysis runs

@@ -3,7 +3,11 @@
 - Compile and simulate only through the helper:
   `{sim_helper}`
   Run it with `--help` once to see its commands (`compile`, `run`, `regress`,
-  `coverage`).
+  `coverage`). `run` and `regress` take `--plusargs` (added to every job; each
+  job compiles its own build, so `+define+NAME` selects a configuration).
+- A rule change request is read by a person who knows the block but not your
+  context: say what to change (which rule and setting, or which part of the
+  helper), the effect, and what happens without it.
 - {launcher_note}
 - Do not call the simulator or any other EDA tool yourself; your Bash
   permissions do not allow it.

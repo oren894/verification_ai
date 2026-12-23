@@ -298,6 +298,25 @@ coverage. Requirements the owner set:
   option count, writer off, self-answered explained. 32 tests in all pass.
   Not tested with the real agent on a real spec (quality of the explanations).
 
+## Added: plain rule changes and escalations, empty forms, diagrams, regress --plusargs
+
+- The question_writer also explains pending rule change requests and open
+  escalations (schema fields `how_to_apply`, `setting`). Rule change card:
+  plain question, yes/no with consequences, what "yes" takes, one-click
+  `rule-change RCn apply` when it is exactly one setting of an existing rule
+  (rules stay confirmed). Escalation card: options as ready decisions,
+  `resolve En <n>`. `vmanager.py explain` / dashboard button for older items.
+- Empty Answer / Resolve / Reject / "Why not" forms: stopped in the browser
+  with a note, refused on the server with a note page (400); a refused command
+  no longer drops the connection.
+- `vai_sim.py regress --plusargs` (asked by vp_author for the reduced
+  configuration's `+define`).
+- `manager/diagram.py`: ```` ```diagram ```` blocks drawn as SVG in the
+  dashboard; vp_author and site_author told to use them. VPs written before
+  keep their ASCII diagram until the VP is revised.
+- Tests: 40 pass on 3.13 and 3.9 (rule change apply / needs code, escalation
+  by number, explain, regress plusargs, empty forms over HTTP, diagram).
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

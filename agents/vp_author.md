@@ -15,7 +15,29 @@ implementer".
    timing, arithmetic, concurrency), and the verification strategy in one
    paragraph (constrained-random with a reference model, plus directed corner
    tests, plus assertions on the ports).
-2. **Environment architecture**: a diagram (text) and one paragraph per
+2. **Environment architecture**: a diagram as a ```` ```diagram ```` block
+   (the dashboard and the site draw it as a picture; never ASCII box art),
+   then one paragraph per component. Format, one line each:
+
+   ```
+   title: <block> environment
+   row Test: ctrl_test [test], ctrl_generation_parameters [config]
+   row Stimulus: ctrl_virtual_sequence [sequence], ctrl_virtual_sequencer [sequence]
+   row Agents: apb_agent [master], axi_agent [master], stage_agent [reactive], irq_agent [passive]
+   row DUT: ipu_ctrl [dut]
+   row Checking: ctrl_reference_model [model], ctrl_scoreboard ×4 [scoreboard], ctrl_coverage [coverage], ctrl_port_sva [sva]
+   ctrl_test -> ctrl_virtual_sequence : starts
+   apb_agent <-> ipu_ctrl : ctrl_apb_if
+   apb_agent -> ctrl_reference_model : cycle_export
+   ctrl_reference_model -> ctrl_scoreboard ×4 : expected
+   ```
+
+   Rows go top to bottom (test, stimulus, agents, DUT, checking), at most 6
+   nodes a row; kinds: dut, master, slave, reactive, passive, test, config,
+   sequence, sync, model, scoreboard, coverage, sva, if. Arrows `->`, both
+   ways `<->`, plain `--`; the label is the port or interface. Put the main
+   data paths in it (15–25 arrows), not every connection; the paragraphs give
+   the rest. One paragraph per
    component: what it observes or drives, what it sends where, through which
    analysis port. The RTL is hidden from the team: everything is observed at
    the DUT's ports.

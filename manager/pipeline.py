@@ -131,6 +131,10 @@ def escalate(project, state, stage_id, what, details):
         f.write(f"# {item['id']} — {what}\n\nStage: {stage_id}\n\n```json\n"
                 f"{json.dumps(details, indent=2)}\n```\n")
     state.save()
+    try:      # the escalation reaches the engineer explained, as questions do
+        clarify_questions(project, state)
+    except Exception as e:  # never hide the escalation itself
+        print(f"     (escalation not explained: {e})")
     raise Paused(f"{item['id']}: {what} (details: {path})")
 
 
@@ -170,7 +174,7 @@ def call(project, state, role_name, task, kind, payload=None, label=""):
         escalate(project, state, label or role_name,
                  f"supervisor {s.record['id']}: {s.record['summary']}", s.record)
     absorb(project, state, role_name, answer)
-    if answer.get("spec_questions"):
+    if answer.get("spec_questions") or answer.get("rule_change_requests"):
         clarify_questions(project, state)
     return answer
 
@@ -573,8 +577,21 @@ _CLARIFY_FIELDS = ("id", "from_role", "question", "where", "spec_ref", "issue", 
                    "recommended", "assumption", "severity", "category", "blocking")
 
 
-def _clear_from(q, c):
+def _clear_from(q, c, project=None):
     """Take the writer's explanation; the options keep the original order and meaning."""
+    if "proposed_change" in q or "what" in q:      # a rule change or an escalation: options as given
+        st = c.get("setting") or {}
+        ok = (project is not None and st.get("rule_id") in project.cfg["rules"] and st.get("key")
+              and st.get("key") not in ("enabled", "kind", "about", "file"))
+        k = c.get("recommended_option") or 0
+        opts = c.get("options") or []
+        return {"title": c.get("title", ""), "plain_question": c.get("plain_question", ""),
+                "background": c.get("background", ""), "spec_quote": c.get("spec_quote", ""),
+                "example": c.get("example", ""), "why_it_matters": c.get("why_it_matters", ""),
+                "options": opts, "recommended_option": k if 1 <= k <= len(opts) else 0,
+                "recommendation_reason": c.get("recommendation_reason", ""),
+                "terms": c.get("terms") or [], "how_to_apply": c.get("how_to_apply", ""),
+                "setting": {"rule_id": st["rule_id"], "key": st["key"], "value": st.get("value", "")} if ok else None}
     orig = list(q.get("options") or [])
     opts = c.get("options") or []
     if orig and len(opts) < len(orig):  # not one entry per option: keep the explanation, not the options
@@ -598,23 +615,49 @@ def _clear_from(q, c):
             "terms": c.get("terms") or [], "maybe_answered_in_spec": c.get("maybe_answered_in_spec", "")}
 
 
+def needs_explaining(project, state):
+    rule = project.cfg["rules"].get("question_writer", {})
+    return rule.get("enabled", True) and bool(_to_explain(project, state, rule))
+
+
+def _to_explain(project, state, rule):
+    """Everything that will reach the engineer and has no explanation yet."""
+    fresh = lambda x: not x.get("clear") and not x.get("clear_failed")  # noqa: E731
+    qs = [q for q in state.d["questions"] if fresh(q)
+          and (q["answer"] is None or (q.get("self_answered") and rule.get("include_self_answered", True)))]
+    rcs = [r for r in state.d["rule_changes"] if r["status"] == "pending" and fresh(r)]
+    escs = [e for e in state.d["escalations"] if e["status"] == "open" and fresh(e)]
+    return qs + rcs + escs
+
+
+def _explain_item(project, item):
+    if "proposed_change" in item:
+        return {"kind": "rule_change", "id": item["id"], "from_role": item["from_role"],
+                "rule_id": item["rule_id"], "proposed_change": item["proposed_change"],
+                "reason": item["reason"], "current_rule": project.cfg["rules"].get(item["rule_id"]),
+                "known_rules": sorted(project.cfg["rules"])}
+    if "what" in item:
+        return {"kind": "escalation", "id": item["id"], "stage": item["stage"], "what": item["what"],
+                "details": json.dumps(item.get("details"), indent=1)[:8000]}
+    return dict({k: item.get(k) for k in _CLARIFY_FIELDS}, kind="question",
+                **({"answered_by_agent": item["answer"]} if item.get("self_answered") else {}))
+
+
 def clarify_questions(project, state):
-    """Every question that will reach the engineer, explained by the question_writer first."""
+    """Every question, rule change request and escalation that will reach the engineer, explained
+    by the question_writer first."""
     rule = project.cfg["rules"].get("question_writer", {})
     if not rule.get("enabled", True) or "question_writer" not in project.roles:
         write_questions_doc(project, state)
         return
-    todo = [q for q in state.d["questions"] if not q.get("clear") and not q.get("clear_failed")
-            and (q["answer"] is None or (q.get("self_answered") and rule.get("include_self_answered", True)))]
+    todo = _to_explain(project, state, rule)
     size = max(1, int(rule.get("batch_size", 12)))
     for i in range(0, len(todo), size):
         part = todo[i:i + size]
         payload = {"language": rule.get("language", "English"),
-                   "questions": [dict({k: q.get(k) for k in _CLARIFY_FIELDS},
-                                      **({"answered_by_agent": q["answer"]} if q.get("self_answered") else {}))
-                                 for q in part]}
+                   "questions": [_explain_item(project, q) for q in part]}
         state.add_event("manager", "question_writer", "input",
-                        f"{len(part)} question(s) to explain: {', '.join(q['id'] for q in part)}")
+                        f"{len(part)} item(s) to explain: {', '.join(q['id'] for q in part)}")
         try:
             answer = _run_with_usage_retry(project, state, "question_writer", CLARIFY_TASK, "clarify",
                                            payload, f"clarify:{part[0]['id']}")
@@ -631,7 +674,7 @@ def clarify_questions(project, state):
             if not c or not c.get("plain_question"):
                 q["clear_failed"] = "no explanation returned"
                 continue
-            q["clear"] = _clear_from(q, c)
+            q["clear"] = _clear_from(q, c, project)
             state.add_event("question_writer", "human", "question",
                             f"{q['id']} in plain words: {q['clear']['title'] or q['clear']['plain_question']}",
                             ref=q["id"])
@@ -1292,9 +1335,8 @@ def run(project, state, only=None, until=None):
     if "spec" in state.d["stages"]:
         _migrate_spec_stage(state, state.d["stages"]["spec"])
         state.save()
-    if any(q["answer"] is None and not q.get("clear") and not q.get("clear_failed")
-           for q in state.d["questions"]):
-        clarify_questions(project, state)   # questions asked before the question_writer existed
+    if needs_explaining(project, state):
+        clarify_questions(project, state)   # items raised before the question_writer explained them
     for stage_id, author, task, reviewers, two_way in STAGES:
         if only and stage_id != only:
             continue
