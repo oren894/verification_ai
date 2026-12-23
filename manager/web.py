@@ -139,8 +139,12 @@ def markdown(md, anchors=False, toc=None):
                            f"<tbody>{body}</tbody></table></div>")
         elif re.match(r"\s*([-*]|\d+\.) ", line):
             items = []
-            while i < len(lines) and re.match(r"\s*([-*]|\d+\.) ", lines[i]):
-                items.append(re.sub(r"\s*([-*]|\d+\.) ", "", lines[i], count=1))
+            while i < len(lines) and (re.match(r"\s*([-*]|\d+\.) ", lines[i])
+                                      or (items and lines[i].startswith((" ", "\t")) and lines[i].strip())):
+                if re.match(r"\s*([-*]|\d+\.) ", lines[i]):
+                    items.append(re.sub(r"\s*([-*]|\d+\.) ", "", lines[i], count=1))
+                else:                     # a wrapped line of the item above
+                    items[-1] += " " + lines[i].strip()
                 i += 1
             i -= 1
             out.append("<ul>" + "".join(f"<li>{_inline(x)}</li>" for x in items) + "</ul>")
@@ -154,7 +158,12 @@ def markdown(md, anchors=False, toc=None):
         elif re.fullmatch(r"\s*(-{3,}|\*{3,})\s*", line):
             out.append("<hr>")
         elif line.strip():
-            out.append(f"<p>{_inline(line)}</p>")
+            para = [line.strip()]        # wrapped lines of one paragraph go together
+            while (i + 1 < len(lines) and lines[i + 1].strip()
+                   and not re.match(r"(```|#{1,6} |\s*\||\s*([-*]|\d+\.) |>|\s*(-{3,}|\*{3,})\s*$)", lines[i + 1])):
+                i += 1
+                para.append(lines[i].strip())
+            out.append(f"<p>{_inline(' '.join(para))}</p>")
         i += 1
     return "\n".join(out)
 
@@ -872,6 +881,38 @@ DOCS = {"spec": ("Verification spec", "Our closed spec: source documents + your 
         "decisions": ("Decisions", "Sign-offs, escalation decisions and rule changes.")}
 
 
+def _doc_rich(project, name, title, active, path, text, content, toc):
+    """VP / AL / spec: summary, section cards, chips, question hovers, scrollspy, print."""
+    import docview
+    qinfo, gate = {}, ""
+    try:
+        st = State(project)
+        gate = st.d.get("gates", {}).get(name, "")
+        for q in st.d.get("questions", []):
+            c = q.get("clear") or {}
+            tip = (f"{q['id']}: {c.get('plain_question') or q['question']}\n→ "
+                   f"{q['answer'] if q.get('answer') is not None else 'not answered yet'}"
+                   + (" (decided by the team, not yet confirmed by you)" if q.get("self_answered") else ""))
+            qinfo[q["id"]] = {"tip": tip, "self": bool(q.get("self_answered"))}
+    except Exception:
+        pass
+    body_html = docview.sectioned(docview.decorate(content, qinfo))
+    rows = content.count("<tr>")
+    filt = ("<div class='dfilter'><input type='text' placeholder='Filter table rows… (ID, test, word)' "
+            "oninput=\"var v=this.value.toLowerCase();document.querySelectorAll('.sheet tbody tr').forEach("
+            "function(r){if(r.closest('.glance'))return;r.style.display=r.textContent.toLowerCase().indexOf(v)<0?'none':''})\">"
+            f"<span class='muted small'>{rows} rows</span></div>") if rows > 12 else ""
+    toc_html = "".join(f"<a class='l{lvl}' href='#{slug}'>{_inline(t)}</a>" for lvl, t, slug in toc if lvl in (2, 3))
+    rel = os.path.relpath(path, project.root)
+    sheet = (f"<div class='sheet'>" + docview.hero(title, name, text, rel, gate, project, os.path.getmtime(path))
+             + body_html + "</div>")
+    body = (f"<style>{docview.CSS}</style>"
+            + (f"<div class='doc2'><aside class='toc'><b>Contents</b>{toc_html}</aside><div>{filt}{sheet}</div></div>"
+               if toc_html else f"{filt}{sheet}")
+            + f"<script>{docview.JS}</script>")
+    return page(title, body, active=active, project=project)
+
+
 def doc_page(project, name):
     paths = {"spec": project.derived_spec_file(), "al": project.al_file(), "vp": project.vp_file(),
              "spec_questions": project.path("docs", "spec_questions.md"),
@@ -889,6 +930,8 @@ def doc_page(project, name):
         text = f.read()
     toc = []
     content = markdown(text, toc=toc)
+    if name in ("vp", "al", "spec"):
+        return _doc_rich(project, name, title, active, path, text, content, toc)
     toc_html = "".join(f"<a class='l{lvl}' href='#{slug}'>{_inline(t)}</a>" for lvl, t, slug in toc if lvl > 1) \
         or "".join(f"<a href='#{slug}'>{_inline(t)}</a>" for lvl, t, slug in toc)
     rows = content.count("<tr>")
@@ -1208,6 +1251,21 @@ def make_handler(project_root, commands, gate=None):
             project, state = self._load()
             if url.path == "/":
                 self._send(progress_page(project, state, acted=bool(q.get("acted"))))
+            elif url.path == "/raw":       # the markdown of a document, as a download
+                name = urllib.parse.parse_qs(url.query).get("name", [""])[0]
+                path = {"spec": project.derived_spec_file(), "al": project.al_file(),
+                        "vp": project.vp_file()}.get(name)
+                if not path or not os.path.exists(path):
+                    self._send(page("Not found", "<p>Not found.</p>"), 404)
+                    return
+                with open(path, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(path)}"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
             elif url.path == "/doc":
                 self._send(doc_page(project, q.get("name", [""])[0]))
             elif url.path == "/reviews":

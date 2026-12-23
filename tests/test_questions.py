@@ -411,3 +411,26 @@ class OlderQuestionsTests(AutonomyTests):
         self.assertTrue(q["self_answered"])
         self.assertTrue(any(a["ref"] == q["id"] and "was waiting for you" in a["why"]
                             for a in d["auto_decisions"]))
+
+
+class DocPageTests(unittest.TestCase):
+    def test_vp_page_in_document_style(self):
+        import tempfile
+        import config
+        import web
+        root = tempfile.mkdtemp(prefix="vai_doc_")
+        from test_continue import make_project as mk
+        mk(root)
+        vp = config.Project(root).vp_file()
+        os.makedirs(os.path.dirname(vp), exist_ok=True)
+        with open(vp, "w") as f:
+            f.write("# ctr — Verification plan\n\n## 1. Overview\n\nThe block counts\nevents (Q4).\n\n"
+                    "> Assumption (Q7 pending confirmation): CNT resets to 0.\n\n## 8. Test list\n\n"
+                    "| Test | AL IDs |\n|---|---|\n| t_a | CTR-CNT-001 |\n")
+        page = web.doc_page(config.Project(root), "vp")
+        self.assertIn("class='cover'", page)
+        self.assertIn("<h1>ctr — Verification plan</h1>", page)
+        self.assertIn("<p>The block counts events (<span class='qref'", page)   # one paragraph, Q pill
+        self.assertIn("<span class='idp'>CTR-CNT-001</span>", page)
+        self.assertIn("blockquote class='assume'", page)
+        self.assertIn("<th>Tests</th>", page)                                    # at a glance

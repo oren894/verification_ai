@@ -163,6 +163,16 @@ setting, `rule-change RCn apply`; otherwise who must change what) and
 "Explain this in plain words" button on the card. Empty forms are not sent:
 the card says what is missing.
 
+### Document pages (VP, AL, spec)
+
+The dashboard shows the VP, the AL and the spec as engineering documents: a
+cover (title, project, source specs, date), the plan at a glance (tests,
+coverage rows, AL IDs, files to build, spec decisions, pending), dark-blue
+section bars, blue sub-headings, blue-header tables, amber boxes for pending
+assumptions. AL IDs and question numbers are marked; hovering a Qn shows the
+question and its answer. Contents follow the scroll; "Print / PDF" gives a
+printable document with the cover on its own page; "Download .md" the source.
+
 ### Architecture diagrams
 
 The VP's architecture is a ```` ```diagram ```` block (rows, nodes with a

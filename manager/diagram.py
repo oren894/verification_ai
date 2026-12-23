@@ -122,10 +122,10 @@ def svg(text):
     for r, row in enumerate(rows):
         y = top + r * ROW_H
         out.append(f'<rect x="4" y="{y + 4}" width="{W - 8}" height="{ROW_H - 8}" rx="12" '
-                   f'fill="{"#f8fafc" if r % 2 == 0 else "#ffffff"}" stroke="#eef2f7"/>')
+                   f'fill="#ffffff" stroke="#b9c3d1" stroke-dasharray="5 4"/>')
         if row["label"]:
             out.append(f'<text x="22" y="{y + ROW_H / 2 + 4}" font-size="11.5" font-weight="700" '
-                       f'letter-spacing="0.08em" fill="#64748b">{html.escape(row["label"].upper())}</text>')
+                       f'letter-spacing="0.08em" fill="#1f4e89">{html.escape(row["label"].upper())}</text>')
     # anchors: spread several edges on one side of a box
     sides = {}
     plan = []

@@ -337,6 +337,17 @@ coverage. Requirements the owner set:
 - Tests: 47 pass on 3.13 and 3.9 (rule change does not stop, autonomy off
   stops, agent retried, author question decided by the author).
 
+## Added: VP / AL / spec pages in document style
+
+- `manager/docview.py`: cover, at-a-glance table, blue section bars and
+  table headers, amber assumption boxes, AL ID and Qn marks (Qn hover: the
+  question and its answer), scrollspy contents, copy on code blocks, print
+  stylesheet (cover page, colours kept), `/raw?name=` download.
+- Markdown renderer: wrapped lines of one paragraph or list item are joined
+  (before, every source line was its own paragraph).
+- Diagram row bands: dashed white frames.
+- Test: `DocPageTests`. 49 tests pass on 3.13 and 3.9.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.
