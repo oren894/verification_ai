@@ -98,6 +98,21 @@ class State:
         raise SystemExit(f"No {item_id} in {key}")
 
     # ---- what stops the run -------------------------------------------------
+    def rule_change_text(self, rc):
+        """A pending, explained rule change for the CLI."""
+        c = rc["clear"]
+        st = c.get("setting")
+        return (f"{rc['id']} {c.get('title') or 'rule change'} (asked by {rc['from_role']}): "
+                   f"{c.get('plain_question')}"
+                   + "".join(f"\n        {i}. {o['text']} — {o['meaning']}"
+                             + ("   <- recommended" if c.get("recommended_option") == i else "")
+                             for i, o in enumerate(c.get("options") or [], 1))
+                   + f"\n      what yes takes: {c.get('how_to_apply') or '-'}"
+                   + (f"\n      yes: vmanager.py rule-change {rc['id']} apply   "
+                      f"(sets {st['rule_id']}.{st['key']} = {st['value']})" if st else
+                      f"\n      yes, once done: vmanager.py rule-change {rc['id']} applied")
+                   + f"\n      no:  vmanager.py rule-change {rc['id']} rejected \"why\"")
+
     def blockers(self):
         out = []
         for q in self.d["questions"]:
@@ -109,19 +124,10 @@ class State:
                            f"{opts}{rec}"
                            f"\n      answer with: vmanager.py answer {q['id']} \"...\" (or an option number)")
         for rc in self.d["rule_changes"]:
+            if rc.get("deferred"):
+                continue      # autonomy: decided at the next sign-off, the run goes on
             if rc["status"] == "pending" and rc.get("clear"):
-                c = rc["clear"]
-                st = c.get("setting")
-                out.append(f"{rc['id']} {c.get('title') or 'rule change'} (asked by {rc['from_role']}): "
-                           f"{c.get('plain_question')}"
-                           + "".join(f"\n        {i}. {o['text']} — {o['meaning']}"
-                                     + ("   <- recommended" if c.get("recommended_option") == i else "")
-                                     for i, o in enumerate(c.get("options") or [], 1))
-                           + f"\n      what yes takes: {c.get('how_to_apply') or '-'}"
-                           + (f"\n      yes: vmanager.py rule-change {rc['id']} apply   "
-                              f"(sets {st['rule_id']}.{st['key']} = {st['value']})" if st else
-                              f"\n      yes, once done: vmanager.py rule-change {rc['id']} applied")
-                           + f"\n      no:  vmanager.py rule-change {rc['id']} rejected \"why\"")
+                out.append(self.rule_change_text(rc))
             elif rc["status"] == "pending":
                 out.append(f"{rc['id']} rule change proposed by {rc['from_role']} on rule "
                            f"'{rc['rule_id']}': {rc['proposed_change']} (reason: {rc['reason']})"

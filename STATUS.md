@@ -317,6 +317,24 @@ coverage. Requirements the owner set:
 - Tests: 40 pass on 3.13 and 3.9 (rule change apply / needs code, escalation
   by number, explain, regress plusargs, empty forms over HTTP, diagram).
 
+## Added: autonomy — asks only at the sign-offs
+
+- Rule `autonomy` (default on, `agent_retries: 1`). Questions from any agent
+  self-answered with its assumption; rule change requests deferred (older
+  pending ones deferred at the next `run`); review limit → last fix round and
+  go on with open notes; failure disputes → reviewer's verdict; change
+  requests bouncing → left unresolved and go on; failed agent run retried.
+  Each recorded in `state.auto_decisions` (AD n), listed on the sign-off card,
+  on Progress and in `status`; approving a gate marks them seen.
+- Still stops: gates, supervisor, debug blocked / iterations used up,
+  closure problems, a change no role may make, blocking RTL bugs if
+  `dut_bugs.pause_on_new`.
+- `shared/rules/spec_questions.md` rewritten: the assumption is the answer for
+  now; ask only what changes what is built or checked.
+- Not done: open questions asked of you before this change still wait for you.
+- Tests: 47 pass on 3.13 and 3.9 (rule change does not stop, autonomy off
+  stops, agent retried, author question decided by the author).
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.

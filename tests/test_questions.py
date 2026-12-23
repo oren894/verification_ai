@@ -324,3 +324,70 @@ class DiagramTests(unittest.TestCase):
         import web
         self.assertIn("vai-diagram", web.markdown("```diagram\n" + self.SRC + "```"))
         self.assertIn("<pre>nothing here</pre>", web.markdown("```diagram\nnothing here\n```"))
+
+
+class AutonomyTests(Base):
+    def state(self):
+        with open(os.path.join(self.proj, ".vai", "state.json")) as f:
+            return json.load(f)
+
+    def set_rule(self, rid, value):
+        path = os.path.join(self.proj, "vai.json")
+        with open(path) as f:
+            cfg = json.load(f)
+        cfg["rules"][rid] = value
+        with open(path, "w") as f:
+            json.dump(cfg, f)
+
+    def test_rule_change_does_not_stop_the_run(self):
+        make_project(self.proj)
+        self.vm("rules", "confirm", check=True)
+        self.env["FAKE_RC"] = os.path.join(self.tmp, "rc_once")
+        self.vm("run", "--until", "al")
+        d = self.state()
+        self.assertTrue(d["rule_changes"][0]["deferred"])
+        self.assertEqual(d["gates"].get("al"), "pending", "stopped at the gate, not at the rule change")
+        self.assertEqual(d["auto_decisions"][0]["kind"], "rule_change")
+        st = self.vm("status").stdout
+        waiting = st.split("Waiting for you:")[1]
+        self.assertNotIn("RC1", waiting)
+        self.assertIn("Rule changes kept for you", st)
+        import config
+        import state as state_mod
+        import web
+        s = state_mod.State(config.Project(self.proj))
+        self.assertIn("Decided without you since the last sign-off: 1", web.waiting(config.Project(self.proj), s))
+        self.vm("approve", "al", check=True)
+        self.assertTrue(all(a["seen"] for a in self.state()["auto_decisions"]))
+
+    def test_autonomy_off_stops_on_the_rule_change(self):
+        make_project(self.proj)
+        self.set_rule("autonomy", {"enabled": False})
+        self.vm("rules", "confirm", check=True)
+        self.env["FAKE_RC"] = os.path.join(self.tmp, "rc_once")
+        self.vm("run", "--until", "al")
+        self.assertFalse(self.state()["rule_changes"][0].get("deferred"))
+        self.assertIn("RC1", self.vm("status").stdout.split("Waiting for you:")[1])
+
+    def test_failed_agent_is_retried_once(self):
+        make_project(self.proj)
+        self.vm("rules", "confirm", check=True)
+        self.env["FAKE_AL_FAIL_ONCE"] = os.path.join(self.tmp, "al_failed")
+        self.vm("run", "--until", "al")
+        d = self.state()
+        self.assertEqual(d["escalations"], [])
+        self.assertEqual(d["gates"].get("al"), "pending")
+
+
+class AutonomyQuestionTests(AutonomyTests):
+    def test_author_question_is_decided_by_the_author(self):
+        make_project(self.proj)
+        self.vm("rules", "confirm", check=True)
+        self.env["FAKE_AL_Q"] = os.path.join(self.tmp, "al_q")
+        self.vm("run", "--until", "al")
+        d = self.state()
+        q = [q for q in d["questions"] if q["from_role"] == "al_author"][0]
+        self.assertEqual(q["answer"], "sticky until read")
+        self.assertTrue(q["self_answered"])
+        self.assertEqual(d["gates"].get("al"), "pending")
+        self.assertTrue(any(a["kind"] == "question" and a["ref"] == q["id"] for a in d["auto_decisions"]))

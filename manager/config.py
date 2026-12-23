@@ -115,6 +115,18 @@ DEFAULT_RULES = {
     "gates":          {"enabled": True, "kind": "enforced",
                        "about": "Stages that wait for human sign-off when done.",
                        "stages": ["spec", "al", "vp"]},
+    "autonomy":       {"enabled": True, "kind": "enforced",
+                       "about": "The team works on alone between sign-offs and asks you only at the gates "
+                                "and when it truly cannot go on (infrastructure down, the supervisor, debug "
+                                "iterations used up, a change no role may make). Questions from any agent: "
+                                "the agent decides and writes it down. Rule change requests: kept for the "
+                                "next sign-off, the team goes on with the current rules. A review that does "
+                                "not converge: one last fix round, then the stage goes on with the open notes "
+                                "recorded. Analyst/reviewer disputes on a failure: the reviewer's verdict "
+                                "stands. A failed agent run is retried agent_retries times. Every such "
+                                "decision is listed as 'decided without you' and shown at the next sign-off; "
+                                "changing an answer reopens what depends on it. Off: every item stops the run.",
+                       "agent_retries": 1},
     "continue":       {"enabled": True, "kind": "enforced",
                        "about": "Auto-continue: `run --wait` (and `submit --wait`) does not exit when the "
                                 "run pauses; it sleeps, checks .vai/state.json every poll_seconds, and "

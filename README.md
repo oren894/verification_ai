@@ -106,6 +106,26 @@ as the binding spec, with the source documents as background.
 `spec_analysis` (`max_rounds`, `max_questions_per_round`, `max_gaps`,
 `blocking_severities`); off = start from the AL as before.
 
+### Autonomy: the team asks you only at the sign-offs
+
+Rule `autonomy` (on by default). Between sign-offs the team does not stop for:
+
+- **questions** from any agent: the agent's own assumption is the answer for
+  now (recorded, marked in the artifact); change it any time and what depends
+  on it is redone;
+- **rule change requests**: kept for you, the team goes on with the current
+  rules ("Decided without you" on Progress; `status`);
+- **a review that does not converge**: one last fix round, then the stage goes
+  on with the open notes recorded;
+- **analyst/reviewer disputes** on a failure: the reviewer's verdict stands;
+- **a failed agent run**: retried `agent_retries` times (1) first.
+
+Each is listed as "decided without you" on the next sign-off card; approving
+the gate accepts them. The run still stops at the sign-offs (spec, AL, VP),
+for the supervisor, when the infrastructure is down, when debug iterations
+run out, and for a change no role may make. `rules disable autonomy` brings
+back the stop-on-everything behaviour.
+
 ### Questions in plain words — the question_writer
 
 Agents write questions for themselves: short, full of section numbers and

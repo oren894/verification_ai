@@ -23,7 +23,8 @@ def blocking_items(d):
     """Keys of everything that stops the run, with the same conditions as State.blockers()."""
     out = []
     out += [f"question:{q['id']}" for q in d.get("questions", []) if q.get("blocking") and q.get("answer") is None]
-    out += [f"rule_change:{r['id']}" for r in d.get("rule_changes", []) if r.get("status") == "pending"]
+    out += [f"rule_change:{r['id']}" for r in d.get("rule_changes", [])
+            if r.get("status") == "pending" and not r.get("deferred")]
     out += [f"bug:{b['id']}" for b in d.get("bugs", []) if b.get("status") == "suspected" and b.get("blocking")]
     out += [f"escalation:{e['id']}" for e in d.get("escalations", []) if e.get("status") == "open"]
     out += [f"gate:{g}" for g, s in d.get("gates", {}).items() if s == "pending"]

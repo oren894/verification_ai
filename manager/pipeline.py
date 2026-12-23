@@ -91,6 +91,15 @@ def absorb(project, state, role_name, answer):
         if role_name in ("spec_analyst", "spec_reviewer") and self_answering(project):
             _record_self_answer(project, state, item, q["assumption"])
             continue
+        ans = q.get("assumption") or q.get("recommended") or ((q.get("options") or [None])[0])
+        if autonomous(project) and ans:
+            # autonomy: the asking agent goes on with its own best answer; you see it at the sign-off
+            _record_self_answer(project, state, item, ans, stage=_stage_of(state, role_name))
+            auto_decide(project, state, _stage_of(state, role_name), "question",
+                        f"{item['id']} ({role_name}): {q['question'][:160]} → {ans[:120]}",
+                        "the asking agent's own answer; change it and what depends on it is redone",
+                        ref=item["id"])
+            continue
         state.add_event(role_name, "human", "question",
                         f"{item['id']}{' (BLOCKING)' if q['blocking'] else ''}: {q['question']}",
                         ref=item["id"])
@@ -104,6 +113,11 @@ def absorb(project, state, role_name, answer):
         item = state.add_rule_change(role_name, rc)
         state.add_event(role_name, "human", "rule_change",
                         f"{item['id']} rule {rc['rule_id']}: {rc['proposed_change']}", ref=item["id"])
+        if autonomous(project):
+            item["deferred"] = True
+            auto_decide(project, state, _stage_of(state, role_name), "rule_change",
+                        f"{item['id']} ({role_name}) kept for the next sign-off: {rc['proposed_change'][:160]}",
+                        "the team goes on with the current rules", ref=item["id"])
     state.save()
 
 
@@ -114,6 +128,22 @@ def _append(path, text):
         if new:
             f.write(f"# {os.path.splitext(os.path.basename(path))[0].replace('_', ' ').title()}\n\n")
         f.write(text + "\n")
+
+
+def autonomous(project):
+    return project.rule("autonomy").get("enabled", True)
+
+
+def auto_decide(project, state, stage, kind, what, why, ref=None, details=None):
+    """A decision the team took without the engineer: recorded, shown at the next sign-off."""
+    lst = state.d.setdefault("auto_decisions", [])
+    item = {"id": f"AD{len(lst) + 1}", "time": time.strftime("%Y-%m-%d %H:%M"), "stage": stage,
+            "kind": kind, "what": what, "why": why, "ref": ref, "details": details, "seen": False}
+    lst.append(item)
+    state.add_event("manager", "human", "note", f"{item['id']} decided without you: {what}"[:300],
+                    stage=str(stage).split(":")[0], ref=ref or item["id"])
+    state.save()
+    return item
 
 
 def check_pause(state):
@@ -166,13 +196,24 @@ def _run_with_usage_retry(project, state, role_name, task, kind, payload, label)
 
 
 def call(project, state, role_name, task, kind, payload=None, label=""):
-    try:
-        answer = _run_with_usage_retry(project, state, role_name, task, kind, payload, label)
-    except AgentError as e:
-        escalate(project, state, label or role_name, f"agent run failed: {e}", {"role": role_name})
-    except SupervisorStop as s:
-        escalate(project, state, label or role_name,
-                 f"supervisor {s.record['id']}: {s.record['summary']}", s.record)
+    retries = int(project.rule("autonomy").get("agent_retries", 1)) if autonomous(project) else 0
+    attempt = 0
+    while True:
+        try:
+            answer = _run_with_usage_retry(project, state, role_name, task, kind, payload, label)
+            break
+        except AgentError as e:
+            if attempt < retries:
+                attempt += 1
+                state.add_event("manager", role_name, "note",
+                                f"agent run failed ({str(e)[:160]}); retry {attempt} of {retries}",
+                                stage=str(label or role_name).split(":")[0])
+                state.save()
+                continue
+            escalate(project, state, label or role_name, f"agent run failed: {e}", {"role": role_name})
+        except SupervisorStop as s:
+            escalate(project, state, label or role_name,
+                     f"supervisor {s.record['id']}: {s.record['summary']}", s.record)
     absorb(project, state, role_name, answer)
     if answer.get("spec_questions") or answer.get("rule_change_requests"):
         clarify_questions(project, state)
@@ -225,8 +266,16 @@ def drain_change_requests(project, state, stage_id):
                                 f"{c['id']} {c['status']}: {c['detail']}", stage=stage_id, ref=c["id"])
             state.save()
     if any(c["status"] == "open" for c in state.d["change_requests"]):
-        escalate(project, state, stage_id, "change requests keep bouncing between owners",
-                 [c for c in state.d["change_requests"] if c["status"] == "open"])
+        still = [c for c in state.d["change_requests"] if c["status"] == "open"]
+        if autonomous(project):
+            for c in still:
+                c["status"], c["detail"] = "unresolved", "left open after the iteration limit"
+            auto_decide(project, state, stage_id, "change_requests",
+                        f"{len(still)} change request(s) left open after {limit} rounds: "
+                        + ", ".join(c["id"] for c in still), "the owners did not agree; the stage goes on",
+                        details=still)
+            return
+        escalate(project, state, stage_id, "change requests keep bouncing between owners", still)
 
 
 # ---------------------------------------------------------------------------
@@ -492,6 +541,20 @@ def review_stage(project, state, stage_id, author, author_task, reviewers, two_w
                             f"review limit reached with {len(notes)} minor note(s) only: stage done",
                             stage=stage_id)
             st["status"] = "done"
+            state.save()
+            return
+        if st["round"] >= max_rounds and autonomous(project):
+            # autonomy: one last round, then the stage goes on with what is left written down
+            call(project, state, author,
+                 "Last review round: the review limit is reached. Fix every note you agree with; "
+                 "answer each by id (fixed, or rejected with the reason).",
+                 "author", {"notes": notes}, label=f"{stage_id}:last")
+            st["open_notes"] = notes
+            st["status"] = "done"
+            auto_decide(project, state, stage_id, "review_limit",
+                        f"{stage_id}: review limit ({max_rounds} rounds) reached; went on after a last fix "
+                        f"round with {len(notes)} note(s) recorded as open",
+                        "the reviewers and the author did not converge", details=notes)
             state.save()
             return
         if st["round"] >= max_rounds:
@@ -770,7 +833,15 @@ def self_answering(project):
     return rule.get("enabled", True) and rule.get("self_answer", False)
 
 
-def _record_self_answer(project, state, q, answer, reason=""):
+def _stage_of(state, role_name):
+    """The stage in progress (for the record of a decision)."""
+    for sid, st in state.d.get("stages", {}).items():
+        if st.get("status") == "in_progress":
+            return sid
+    return role_name
+
+
+def _record_self_answer(project, state, q, answer, reason="", stage="spec"):
     """The question is answered by the agent itself: written down, never waits for the engineer."""
     q["answer"] = answer
     q["self_answered"] = True
@@ -781,7 +852,7 @@ def _record_self_answer(project, state, q, answer, reason=""):
             f"- Question: {q['question']}\n- Spec ref: {q.get('spec_ref') or q.get('where', '')}\n"
             f"- **Answer:** {answer}\n" + (f"- Reason: {reason}\n" if reason else ""))
     state.add_event(q["from_role"], q["from_role"], "answer",
-                    f"{q['id']} answered by itself: {answer}"[:300], stage="spec", ref=q["id"])
+                    f"{q['id']} answered by itself: {answer}"[:300], stage=stage, ref=q["id"])
 
 
 def _self_answer_gap(project, state, g):
@@ -1076,7 +1147,14 @@ def triage(project, state, stage_id, it, failures):
                         f"{f['id']}: not an RTL bug — {r.get('alternative_cause') or r.get('reason', '')}"[:220],
                         stage=stage_id)
         state.save()
-        if len(ds) >= int(rule.get("max_disputes", 2)):
+        if len(ds) >= int(rule.get("max_disputes", 2)) and autonomous(project):
+            if not f.get("dispute_decided"):
+                f["dispute_decided"] = True
+                auto_decide(project, state, stage_id, "dispute",
+                            f"{f['id']} ({f['test']}): treated as an environment problem (the reviewer's "
+                            f"verdict) after {len(ds)} disputes", "analyst says RTL bug, reviewer says "
+                            "environment", details={"failure": f, "disputes": ds})
+        elif len(ds) >= int(rule.get("max_disputes", 2)):
             escalate(project, state, stage_id,
                      f"{f['id']} ({f['test']}): the failure analyst says RTL bug, the reviewer says "
                      f"environment, {len(ds)} times — your call",
@@ -1335,6 +1413,14 @@ def run(project, state, only=None, until=None):
     if "spec" in state.d["stages"]:
         _migrate_spec_stage(state, state.d["stages"]["spec"])
         state.save()
+    if autonomous(project):   # rule changes raised before autonomy: kept for the sign-off, not blocking
+        for rc in state.d["rule_changes"]:
+            if rc["status"] == "pending" and not rc.get("deferred"):
+                rc["deferred"] = True
+                auto_decide(project, state, _stage_of(state, rc["from_role"]), "rule_change",
+                            f"{rc['id']} ({rc['from_role']}) kept for the next sign-off: "
+                            f"{rc['proposed_change'][:160]}", "the team goes on with the current rules",
+                            ref=rc["id"])
     if needs_explaining(project, state):
         clarify_questions(project, state)   # items raised before the question_writer explained them
     for stage_id, author, task, reviewers, two_way in STAGES:

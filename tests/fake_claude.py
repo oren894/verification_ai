@@ -99,6 +99,10 @@ if "agree" in props:
     out(dict(summary="ok", agree=True, objections=[]))
 if "verdict" in props:
     out(dict(summary="ok", verdict="approve", previous_notes=[], notes=[], **COMMON))
+if role == "al_author" and os.environ.get("FAKE_AL_FAIL_ONCE") and not os.path.exists(os.environ["FAKE_AL_FAIL_ONCE"]):
+    open(os.environ["FAKE_AL_FAIL_ONCE"], "w").close()
+    print(json.dumps({"is_error": True, "subtype": "error_max_turns", "result": "ran out of turns"}))
+    sys.exit(1)
 if role == "al_author" and os.environ.get("FAKE_AL_FAIL"):
     print(json.dumps({"is_error": True, "subtype": "error_max_turns", "result": "ran out of turns"}))
     sys.exit(1)
@@ -107,6 +111,12 @@ if role == "al_author" and os.environ.get("FAKE_RC") and not os.path.exists(os.e
     COMMON = dict(COMMON, rule_change_requests=[dict(
         rule_id="run_limits", proposed_change="Let regress accept --plusargs",
         reason="the reduced config needs +define+CTRL_REDUCED_CONFIG")])
+if role == "al_author" and os.environ.get("FAKE_AL_Q") and not os.path.exists(os.environ["FAKE_AL_Q"]):
+    open(os.environ["FAKE_AL_Q"], "w").close()
+    COMMON = dict(COMMON, spec_questions=[dict(
+        question="Is ERR sticky until read?", spec_ref="MAS 3.2", assumption="sticky until read",
+        blocking=True, options=["sticky until read", "cleared next cycle"], recommended="sticky until read",
+        severity="major", category="registers")])
 if role == "al_author":
     os.makedirs("docs/al", exist_ok=True)
     with open("docs/al/ctr_attribute_list.md", "w") as f:

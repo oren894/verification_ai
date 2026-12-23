@@ -441,6 +441,19 @@ def cmd_status(project, state, _args):
             extra = f" iteration {st['iteration']}"
         gate = state.d["gates"].get(sid)
         print(f"  {sid:14s} {st['status']}{extra}" + (f"  [gate: {gate}]" if gate else ""))
+    new_ad = [d for d in state.d.get("auto_decisions", []) if not d.get("seen")]
+    if new_ad:
+        print(f"\nDecided without you since the last sign-off: {len(new_ad)}  "
+              f"(listed on the next sign-off; dashboard: Progress)")
+        for d in new_ad[-15:]:
+            print(f"  {d['id']} [{d['stage']}] {d['what']}")
+    kept = [r for r in state.d["rule_changes"] if r["status"] == "pending" and r.get("deferred")]
+    if kept:
+        print("\nRule changes kept for you (nothing waits on them; decide any time):")
+        for r in kept:
+            print("  " + (state.rule_change_text(r) if r.get("clear") else
+                          f"{r['id']} ({r['from_role']}, rule {r['rule_id']}): {r['proposed_change']}"
+                          f"\n      vmanager.py rule-change {r['id']} applied|rejected \"note\""))
     open_q = [q for q in state.d["questions"] if q["answer"] is None]
     open_cr = [c for c in state.d["change_requests"] if c["status"] in ("open", "escalated")]
     print(f"\nOpen spec questions: {len(open_q)}  (docs/spec_questions.md)")
@@ -478,6 +491,8 @@ def _decision_log(project, text):
 
 def cmd_approve(project, state, args):
     state.d["gates"][args.gate] = "approved"
+    for d in state.d.get("auto_decisions", []):   # shown on the sign-off card: now seen
+        d["seen"] = True
     state.add_event("human", _stage_author(args.gate), "approve", f"{args.gate} signed off",
                     stage=args.gate)
     state.save()

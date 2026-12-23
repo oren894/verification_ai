@@ -499,8 +499,50 @@ def progress_page(project, state, static=False, acted=False):
               f"<span class='muted small'>green = done · blue ring = working · red ring = waits for your sign-off</span></div>"
               f"{_stepper(state)}</div>"
             + f"<h2 class='sec'>Waiting for you {f'<span class=count>{waits}</span>' if waits else ''}</h2>"
-            + waiting(project, state, static))
+            + waiting(project, state, static)
+            + (f"<h2 class='sec'>Decided without you</h2><div class='card'>{auto_decisions_block(state)}"
+               f"{_later_cards(state)}</div>" if any(not d.get('seen') for d in state.d.get('auto_decisions', []))
+               or _later_cards(state) else ""))
     return page("Progress", body, active="/", project=project, state=state)
+
+
+AD_KIND = {"question": "answered itself", "rule_change": "rule change kept for you",
+           "review_limit": "review limit", "change_requests": "change requests left open",
+           "dispute": "failure dispute"}
+
+
+def auto_decisions_block(state, gate=None):
+    """What the team decided without you since the last sign-off; approving marks it seen."""
+    new = [d for d in state.d.get("auto_decisions", []) if not d.get("seen")]
+    if not new:
+        return ""
+    rows = "".join(
+        f"<tr><td><span class='id'>{html.escape(d['id'])}</span></td><td>{html.escape(str(d['stage']))}</td>"
+        f"<td>{chip(AD_KIND.get(d['kind'], d['kind']), 'amber' if d['kind'] in ('review_limit', 'rule_change') else 'gray')}</td>"
+        f"<td>{_inline(d['what'])}<br><span class='muted small'>{_inline(d['why'])}</span></td></tr>"
+        for d in reversed(new))
+    head = (f"<b>Decided without you since the last sign-off: {len(new)}</b>"
+            + (" — approving this gate accepts them; to change one, answer its question again or "
+               "decide its rule change below." if gate else ""))
+    return (f"<details{' open' if len(new) <= 8 else ''} style='margin:10px 0'><summary>{head}</summary>"
+            f"<table><tr><th>ID</th><th>Stage</th><th>Kind</th><th>What</th></tr>{rows}</table></details>")
+
+
+def _later_cards(state):
+    """Rule change requests kept for the next sign-off: decide any time, nothing waits on them."""
+    rcs = [r for r in state.d["rule_changes"] if r["status"] == "pending" and r.get("deferred")]
+    if not rcs:
+        return ""
+    return ("<p class='small' style='margin:12px 0 6px'><b>Rule changes kept for you</b> — the team goes on "
+            "with the current rules; decide when you like.</p>"
+            + "".join(rule_change_card(r) if r.get("clear") else
+                      f"<div class='card'><b>{html.escape(r['id'])}</b> {_inline(r['proposed_change'])}"
+                      f"<p class='muted small'>{_inline(r['reason'])}</p>"
+                      + form("/rule-change", [("id", "hidden", r["id"]), ("verdict", "hidden", "applied"),
+                                              ("note", "text", "Note")], "Mark applied")
+                      + form("/rule-change", [("id", "hidden", r["id"]), ("verdict", "hidden", "rejected"),
+                                              ("note", "text", "Why not")], "Reject", secondary=True) + "</div>"
+                      for r in rcs))
 
 
 def waiting(project, state, static=False):
@@ -528,7 +570,9 @@ def waiting(project, state, static=False):
                 f"<div class='card alert'><div class='card-h'><h3>Sign-off: {STAGE_LABEL.get(gate, gate)}</h3>"
                 f"{chip('waits for you', 'red')}</div>"
                 f"<p class='muted'>The stage is done and reviewed. <a href='{doc}'>Read it</a> · "
-                f"<a href='/reviews#{gate}'>see its reviews</a></p><div class='actions'>"
+                f"<a href='/reviews#{gate}'>see its reviews</a></p>"
+                + auto_decisions_block(state, gate)
+                + "<div class='actions'>"
                 + form("/approve", [("gate", "hidden", gate)], "✓ Approve")
                 + form("/reject", [("gate", "hidden", gate),
                                    ("comments", "textarea", "What must change (sent to the author)")],
@@ -552,6 +596,8 @@ def waiting(project, state, static=False):
                 + form("/resolve", [("id", "hidden", e["id"]), ("text", "textarea", "Your decision (sent to the author)")],
                        "Resolve") + "</div>")
     for rc in state.d["rule_changes"]:
+        if rc.get("deferred"):
+            continue          # kept for the sign-off: shown under "Decided without you"
         if rc["status"] == "pending" and rc.get("clear"):
             cards.append(rule_change_card(rc))
         elif rc["status"] == "pending":
