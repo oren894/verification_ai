@@ -71,13 +71,15 @@ CSS = """
 /* the attribute list: the team's Excel AL layout (one table, a row per group, a rule's cells merged
    over its coverage rows), drawn calmer: light grid, soft fills, long text left, colour as small tags */
 .alx{border-collapse:separate;border-spacing:0;width:100%;font-size:14.5px;margin:6px 0 24px;
-  border:1px solid #cfd6e0;border-radius:10px;overflow:hidden}
+  border:1px solid #cfd6e0;border-radius:10px}
 .sheet .alx th,.sheet .alx td{border:0;border-right:1px solid #e3e8ef;border-bottom:1px solid #e3e8ef;
   padding:8px 9px;text-align:center;vertical-align:middle;color:#1f2733;white-space:normal;line-height:1.5}
 .sheet .alx th:last-child,.sheet .alx td:last-child{border-right:0}
 .sheet table.alx tbody tr td{background:#fff}
 .sheet .alx th{background:#f3f6fa;color:#334155;font-weight:700;font-size:13px;letter-spacing:.01em;
-  border-bottom:2px solid #cfd6e0;position:sticky;top:0;z-index:2}
+  border-bottom:2px solid #cfd6e0;position:sticky;top:calc(var(--stick,0px) - 1px);z-index:4;
+  box-shadow:0 -8px 0 #fff,0 2px 4px -2px rgba(15,23,42,.18)}
+.sheet .alx th:first-child{border-top-left-radius:10px}.sheet .alx th:last-child{border-top-right-radius:10px}
 .sheet .alx tr.band td{background:#e8effa!important;color:#1f4e89;font-weight:700;font-size:15px;text-align:left;
   padding:8px 14px;border-left:4px solid #1f4e89;border-bottom:1px solid #cfd6e0;scroll-margin-top:60px}
 .sheet .alx td.rid{background:#fdf3ea!important;color:#9a4a12;font-weight:700;white-space:nowrap;
@@ -97,7 +99,7 @@ CSS = """
 .sheet .alx .tag.w{background:#efe7fd;color:#6d28d9;min-width:0}
 .sheet table.alx tbody.att:hover tr td{background:#f8fafd}
 .sheet.al{max-width:1320px;padding:40px 32px 48px}
-.dfilter.alf{max-width:1320px}
+.dfilter.alf{max-width:1320px;background:var(--bg);margin-bottom:0;padding:8px 0 10px}
 .sheet .alx .idp,.sheet .alx .id{background:none;border:0;padding:0;font:inherit;color:inherit}
 .asm{font-weight:700;color:#9a6700}
 @media (max-width:1100px){.doc2{grid-template-columns:1fr}.doc2 .toc{position:static}.sheet{padding:28px 22px}}
@@ -116,6 +118,8 @@ JS = r"""
   function spy(){var y=window.scrollY+90,cur=null;heads.forEach(function(h){if(h.getBoundingClientRect().top+window.scrollY<=y)cur=h.id});
     links.forEach(function(a){a.classList.toggle('on',a.getAttribute('href')==='#'+cur)})}
   window.addEventListener('scroll',spy,{passive:true});spy();
+  var f=document.querySelector('.dfilter'),t=document.querySelector('.alx');
+  if(f&&t){var set=function(){t.style.setProperty('--stick',f.offsetHeight+'px')};set();window.addEventListener('resize',set);}
   document.querySelectorAll('.prose pre').forEach(function(p){var b=document.createElement('button');b.className='copy';
     b.type='button';b.textContent='Copy';b.onclick=function(){navigator.clipboard&&navigator.clipboard.writeText(
     p.innerText.replace(/Copy$/,''));b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1200)};p.appendChild(b)});
