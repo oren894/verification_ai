@@ -576,8 +576,11 @@ def cmd_answer(project, state, args):
     if q.get("self_answered"):
         q["self_answered"] = False
         q["answered_by"] = "engineer"
-        q["changed_from"] = old
-        _reopen_for_answer(state, q, old)
+        if args.text.strip() == str(old or "").strip():
+            q["confirmed"] = True             # the engineer kept the team's answer: nothing to redo
+        else:
+            q["changed_from"] = old
+            _reopen_for_answer(state, q, old)
     state.save()
     pipeline.write_questions_doc(project, state)
     pipeline._append(project.path("docs", "spec_answers.md"),

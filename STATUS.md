@@ -348,6 +348,16 @@ coverage. Requirements the owner set:
 - Diagram row bands: dashed white frames.
 - Test: `DocPageTests`. 49 tests pass on 3.13 and 3.9.
 
+## Added: the site for everyone
+
+- `manager/plain.py`: glossary, plain step texts, menu hints, "In plain words".
+- Theme: readable font, larger text. AL as rule cards with group colours
+  (`docview.al_colours`, `_rule_cards`, `al_howto`), AL numbers (rules, test
+  situations, built, checked). `/questions` (three groups, keep/change the
+  team's answer), `/help`; `/doc?name=spec_questions` goes to `/questions`.
+- `cmd_answer`: keeping the team's own answer sets `confirmed`, reopens nothing.
+- Tests: PlainSiteTests. All pass on 3.13 and 3.9.
+
 ## Added: block diagrams in the VP style
 
 - `manager/diagram_blocks.py`: `group … [kind]:` with described boxes, `box`

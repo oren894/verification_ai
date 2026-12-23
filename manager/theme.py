@@ -180,6 +180,27 @@ details summary{cursor:pointer;font-weight:600;color:var(--ink2)}
 @media (max-width:1100px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.doc{grid-template-columns:1fr}.toc{position:static}
  .grid2{grid-template-columns:1fr}.note{grid-template-columns:1fr}}
 @media (max-width:820px){.shell{grid-template-columns:1fr}.side{position:static;height:auto}.main{padding:20px}}
+
+/* ---- readable: one friendly font, bigger text, calmer line spacing (for everyone, not only engineers) ---- */
+:root{--read:"Segoe UI","Noto Sans","Helvetica Neue",Arial,system-ui,-apple-system,sans-serif}
+body{font-family:var(--read);font-size:16px;line-height:1.65}
+.small{font-size:14px}.muted{color:#56657a}
+.ph h1{font-size:28px}.ph .sub{font-size:15px;line-height:1.5}
+h2.sec{font-size:19px}
+.card h3{font-size:17.5px}
+.stat .k{font-size:12.5px}.stat .s{font-size:13.5px}
+.chip{font-size:12.5px}
+.side a{font-size:15px}.navg{font-size:11.5px}
+.step .l{font-size:13.5px}.step .d{font-size:12.5px}
+table{font-size:14.5px}th{font-size:12.5px}
+.toc a{font-size:14px}.toc a.l3{font-size:13.5px}
+.kv{font-size:14.5px}.kv dd{font-family:var(--read);font-size:14.5px}
+label.f{font-size:14px}
+.btn,button{font-size:15px}
+.note .sug,.note .ans{font-size:14.5px}
+.banner .sub{font-size:15px}.banner .tags span{font-size:13px}
+.side .foot{font-size:12.5px}
+abbr.gl{text-decoration:underline dotted #94a3b8;text-underline-offset:3px;cursor:help}
 """
 
 

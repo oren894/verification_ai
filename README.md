@@ -173,6 +173,19 @@ assumptions. AL IDs and question numbers are marked; hovering a Qn shows the
 question and its answer. Contents follow the scroll; "Print / PDF" gives a
 printable document with the cover on its own page; "Download .md" the source.
 
+### A site for everyone
+
+The dashboard is written for people who are not verification engineers too:
+one readable font and bigger text everywhere; an "In plain words" card on
+Progress (done / now / next / what we need from you); step names in plain
+words with a hover explanation; a **Questions** page in three groups
+(waiting for you, the team decided — keep or change it, answered); a **Help &
+words** page (how it works in a minute, the steps, a glossary); jargon in the
+documents underlined with its meaning on hover. The attribute list is shown as
+coloured cards, one per rule, a colour per group, its test situations listed
+inside with a priority dot, and a "how to read this" box. Keeping the team's
+answer to a question reopens nothing.
+
 ### Architecture diagrams
 
 The VP's architecture is a block diagram (`manager/diagram_blocks.py`): groups

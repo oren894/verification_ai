@@ -23,16 +23,48 @@ import pipeline
 from config import Project
 from state import State
 from theme import STATUS, THEME_CSS, chip
+import plain
 import webauth
 
 TOKEN = secrets.token_hex(16)
 SHARED = False  # set by serve() when the dashboard is shared: shows Sign out
-CSS = THEME_CSS
+CSS = THEME_CSS + r"""
+.card.plain{background:linear-gradient(135deg,#f5f9ff,#fbf7ff);border:1px solid #dbe5f5}
+.pl-row{display:grid;grid-template-columns:30px 118px 1fr;gap:6px 10px;align-items:baseline;padding:7px 0;
+  border-top:1px dashed #e2e8f0;font-size:16px;line-height:1.55}
+.pl-row:first-of-type{border-top:0}.pl-i{font-size:19px}.pl-row b{color:#1e3a8a}
+@media (max-width:700px){.pl-row{grid-template-columns:30px 1fr}.pl-row>span:last-child{grid-column:2}}
+.qtabs{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 4px}
+.qtabs .t{flex:1;min-width:200px;border-radius:12px;padding:12px 16px;font-weight:650;font-size:15.5px;text-decoration:none;
+  display:flex;justify-content:space-between;align-items:center;border:1px solid}
+.qtabs .t b{font-size:22px}
+.qtabs .red{background:#fef2f2;color:#b91c1c;border-color:#fecaca}
+.qtabs .violet{background:#f5f3ff;color:#6d28d9;border-color:#ddd6fe}
+.qtabs .green{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
+.card.qa{border-left:5px solid #94a3b8}.card.qa.team{border-left-color:#8b5cf6}.card.qa.done{border-left-color:#10b981}
+.card.qa.wait{border-left-color:#ef4444}
+.card.alert[dir]{border-left:5px solid #ef4444}
+.qq{font-size:18px;line-height:1.45;margin:6px 0 10px;color:#0f172a}div.qq{font-size:15.5px;margin:4px 0 8px}
+.ans{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px 14px;font-size:16px;margin:8px 0}
+.ans span{display:block;font-size:12.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#047857;margin-bottom:2px}
+.ans.team{background:#f5f3ff;border-color:#ddd6fe}.ans.team span{color:#6d28d9}
+details.chg{margin-top:8px}details.chg summary{cursor:pointer;color:#6d28d9;font-weight:600}
+label.opt{font-size:15.5px;line-height:1.5}
+.hsteps{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px}
+.hstep{display:flex;gap:12px;align-items:flex-start;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:12px 14px}
+.hstep .n{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-weight:750;
+  background:#e2e8f0;color:#334155}
+.hstep.done .n{background:#10b981;color:#fff}.hstep.in_progress .n{background:#3b82f6;color:#fff}
+.hstep b{display:block;font-size:16px}.hstep span{color:#56657a;font-size:15px}
+.gloss{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:4px 26px;margin:0}
+.gl-row{display:grid;grid-template-columns:130px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid #f1f5f9}
+.gl-row dt{font-weight:700;color:#1e3a8a}.gl-row dd{margin:0;color:#334155;font-size:15px}
+"""
 
-STAGE_LABEL = {"spec": "Spec", "al": "AL", "vp": "VP", "env_skeleton": "Env frame",
-               "uvm_agents": "Agents", "refmodel": "Ref model", "sequences": "Sequences",
-               "coverage": "Coverage", "sva": "SVA", "env_integrate": "Integrate",
-               "debug": "Debug", "closure": "Closure"}
+STAGE_LABEL = {"spec": "Read the spec", "al": "Rules (AL)", "vp": "Test plan (VP)", "env_skeleton": "Bench frame",
+               "uvm_agents": "Interfaces", "refmodel": "Ref model", "sequences": "Test inputs",
+               "coverage": "Coverage", "sva": "Assertions", "env_integrate": "Put together",
+               "debug": "Run & fix", "closure": "Finish"}
 
 
 # ---------------------------------------------------------------------------
@@ -172,9 +204,10 @@ def markdown(md, anchors=False, toc=None):
 # Shell
 # ---------------------------------------------------------------------------
 NAV = [
-    ("Overview", [("/", "Progress"), ("/agents", "Agents")]),
+    ("Overview", [("/", "Progress"), ("/questions", "Questions"), ("/agents", "Agents"),
+                  ("/help", "Help & words")]),
     ("Documents", [("/doc?name=spec", "Verification spec"), ("/doc?name=al", "Attribute list"),
-                   ("/doc?name=vp", "Verification plan"), ("/doc?name=spec_questions", "Questions"),
+                   ("/doc?name=vp", "Verification plan"),
                    ("/doc?name=spec_decisions_trace", "Decisions in the AL"),
                    ("/doc?name=decisions", "Decisions")]),
     ("Review", [("/reviews", "Reviews"), ("/bugs", "RTL bugs"), ("/supervision", "Supervisor")]),
@@ -190,6 +223,12 @@ def _waiting_count(project, state):
         n += 1
     n += sum(1 for b in state.d.get("bugs", []) if b["status"] == "suspected" and not b.get("blocking"))
     return n, open_q
+
+
+def _to_confirm(state):
+    """Answers the team gave itself that you have not looked at yet."""
+    return sum(1 for q in state.d.get("questions", [])
+               if q.get("self_answered") and q.get("answer") is not None and not q.get("confirmed"))
 
 
 def _bugs_waiting(state):
@@ -212,7 +251,7 @@ def _side(active, project=None, state=None, nav=None, static=False):
     if project is not None and state is not None:
         n, q = _waiting_count(project, state)
         nb = _bugs_waiting(state)
-        counts = {"/": n, "#progress": n, "/doc?name=spec_questions": q, "#questions": q,
+        counts = {"/": n, "#progress": n, "/questions": q + _to_confirm(state), "#questions": q,
                   "/bugs": nb, "#bugs": nb}
     out = brand
     for group, items in (nav or NAV):
@@ -221,7 +260,9 @@ def _side(active, project=None, state=None, nav=None, static=False):
             on = " class='on'" if href == active else ""
             n = counts.get(href)
             badge = f"<span class='n'>{n}</span>" if n else ""
-            out += f"<a href='{href}'{on}><i></i>{html.escape(label)}{badge}</a>"
+            hint = plain.NAV_HINT.get(href, "")
+            tip = f" title='{html.escape(hint, quote=True)}'" if hint else ""
+            out += f"<a href='{href}'{on}{tip}><i></i>{html.escape(label)}{badge}</a>"
     site = "site/index.html" if static else "/site/index.html"
     out += (f"<div class='navg'>Share</div><a href='{site}'><i></i>Project site</a>"
             f"<a href='{'site/agents.html' if static else '/site/agents.html'}'><i></i>Live agents page</a>")
@@ -448,6 +489,7 @@ def _stepper(state):
         status = st["status"]
         cls = status + (" gate" if gate == "pending" else "")
         mark = "✓" if status == "done" and gate != "pending" else str(n)
+        tip = html.escape(plain.STAGE_PLAIN.get(sid, ""), quote=True)
         if st.get("skipped"):
             detail = "skipped"
         elif gate == "pending":
@@ -463,7 +505,7 @@ def _stepper(state):
             detail = f"{st['coverage']}%"
         else:
             detail = {"done": "done", "pending": ""}.get(status, status.replace("_", " "))
-        out += (f"<div class='step {cls}'><div class='o'>{mark}</div>"
+        out += (f"<div class='step {cls}' title='{tip}'><div class='o'>{mark}</div>"
                 f"<div class='l'>{STAGE_LABEL.get(sid, sid)}</div><div class='d'>{html.escape(detail)}</div></div>")
     return f"<div class='steps'>{out}</div>"
 
@@ -503,7 +545,7 @@ def progress_page(project, state, static=False, acted=False):
               f"<span>model {html.escape(project.rule('agents_runtime').get('model', ''))}</span>"
               f"<span>launcher {html.escape(project.rule('eda').get('launcher', ''))}</span>"
               f"<span>RTL {'hidden' if project.hidden_dirs() else 'visible'}</span></div></div>")
-    body = (banner + stats + runner_card(project, static, acted) + now
+    body = (banner + plain_card(project, state) + stats + runner_card(project, static, acted) + now
             + f"<div class='card'><div class='card-h'><h3>Pipeline</h3>"
               f"<span class='muted small'>green = done · blue ring = working · red ring = waits for your sign-off</span></div>"
               f"{_stepper(state)}</div>"
@@ -513,6 +555,18 @@ def progress_page(project, state, static=False, acted=False):
                f"{_later_cards(state)}</div>" if any(not d.get('seen') for d in state.d.get('auto_decisions', []))
                or _later_cards(state) else ""))
     return page("Progress", body, active="/", project=project, state=state)
+
+
+def plain_card(project, state):
+    """What is going on, in four plain sentences."""
+    try:
+        rows = plain.now_summary(project, state, pipeline.STAGE_IDS, STAGE_LABEL)
+    except Exception:
+        return ""
+    body = "".join(f"<div class='pl-row'><span class='pl-i'>{i}</span><b>{html.escape(k)}</b>"
+                   f"<span>{html.escape(v)}</span></div>" for i, k, v in rows)
+    return (f"<div class='card plain'><div class='card-h'><h3>In plain words</h3>"
+            f"<a class='small' href='/help'>New here? How this works →</a></div>{body}</div>")
 
 
 AD_KIND = {"question": "answered itself", "rule_change": "rule change kept for you",
@@ -868,6 +922,104 @@ def question_card(q):
             + orig + "</div>")
 
 
+def _team_answer_card(q, static=False):
+    """An answer the team gave itself: what it chose and why; keep it or change it."""
+    c = q.get("clear") or {}
+    title = c.get("title") or ""
+    form_ = ""
+    if not static:
+        opts = q.get("options") or []
+        radios = "".join(f"<label class='opt'><input type='radio' name='choice' value='{i}'"
+                         f"{' checked' if o == q['answer'] or str(q['answer']).startswith(o) else ''}>"
+                         f"<span>{_inline(o)}</span></label>" for i, o in enumerate(opts, 1))
+        form_ = (f"<div class='actions'>"
+                 + form("/answer", [("id", "hidden", q["id"]), ("text", "hidden", q["answer"])],
+                        "✓ Keep the team's answer")
+                 + "</div>"
+                 + (f"<details class='chg'><summary>Change it</summary><form method='post' action='/answer'>"
+                    f"<input type='hidden' name='token' value='{TOKEN}'><input type='hidden' name='id' value='{html.escape(q['id'])}'>"
+                    f"{radios}<label class='f'>Or write your own answer</label><textarea name='text' rows='2'></textarea>"
+                    f"<button>Save my answer</button><p class='muted small'>The documents that used the old answer "
+                    f"are reopened and fixed automatically.</p></form></details>"))
+    return (f"<div class='card qa team' dir='auto'><div class='card-h'><div><span class='id'>{html.escape(q['id'])}</span> "
+            f"<b>{_inline(title)}</b></div>{chip('the team decided · please check', 'violet')}</div>"
+            f"<h3 class='qq'>{_inline(c.get('plain_question') or q['question'])}</h3>"
+            + (f"<p class='muted'>{_inline(c['background'])}</p>" if c.get("background") else "")
+            + f"<div class='ans team'><span>The team chose</span>{_inline(str(q['answer']))}</div>"
+            + (f"<p class='small'><b>Why:</b> {_inline(c['recommendation_reason'])}</p>"
+               if c.get("recommendation_reason") else "")
+            + form_ + "</div>")
+
+
+def _answered_card(q):
+    c = q.get("clear") or {}
+    who = ("you" if q.get("answered_by") == "engineer" or not q.get("self_answered") else "the team")
+    if q.get("confirmed"):
+        who = "the team, confirmed by you"
+    return (f"<div class='card qa done' dir='auto'><div class='card-h'><div><span class='id'>{html.escape(q['id'])}</span> "
+            f"<b>{_inline(c.get('title') or '')}</b></div>{chip('answered', 'green')}</div>"
+            f"<div class='qq small'>{_inline(c.get('plain_question') or q['question'])}</div>"
+            f"<div class='ans'><span>Answer · by {html.escape(who)}</span>{_inline(str(q['answer']))}</div></div>")
+
+
+def questions_page(project, state, static=False):
+    qs = state.d.get("questions", [])
+    wait = [q for q in qs if q.get("answer") is None]
+    team = [q for q in qs if q.get("answer") is not None and q.get("self_answered") and not q.get("confirmed")]
+    done = [q for q in qs if q.get("answer") is not None and q not in team]
+    intro = ("<div class='card plain'><div class='pl-row'><span class='pl-i'>💡</span><b>What is this?</b>"
+             "<span>When the spec does not say something clearly, an agent asks. Each question is rewritten in "
+             "plain words, with the options and what each one means. Most of them the team answers by itself "
+             "so the work never stops; you can check those answers and change any of them.</span></div></div>")
+    tabs = (f"<div class='qtabs'><a href='#wait' class='t red'>Waiting for you <b>{len(wait)}</b></a>"
+            f"<a href='#team' class='t violet'>The team decided — check <b>{len(team)}</b></a>"
+            f"<a href='#done' class='t green'>Answered <b>{len(done)}</b></a></div>")
+
+    def sec(sid, title, sub, cards, none):
+        return (f"<h2 class='sec' id='{sid}'>{title} <span class=count>{len(cards)}</span></h2>"
+                f"<p class='muted' style='margin:-6px 0 12px'>{sub}</p>"
+                + ("".join(cards) if cards else empty(none, "")))
+    if static:
+        wait_cards = [f"<div class='card qa wait' dir='auto'><div class='card-h'><div><span class='id'>{q['id']}</span> "
+                      f"<b>{_inline((q.get('clear') or {}).get('title') or '')}</b></div>{chip('waits for you', 'red')}</div>"
+                      f"<h3 class='qq'>{_inline((q.get('clear') or {}).get('plain_question') or q['question'])}</h3>"
+                      f"<p class='muted small'>Answer it on the dashboard (<code>vmanager.py web</code>) or "
+                      f"<code>vmanager.py answer {q['id']} …</code></p></div>" for q in wait]
+    else:
+        wait_cards = [question_card(q) for q in wait]
+    body = (header("Questions", "What the spec left unclear, in plain words, and the answers.", "Overview")
+            + intro + tabs
+            + sec("wait", "Waiting for you", "The team needs your answer to go on with these.", wait_cards,
+                  "Nothing waits for you")
+            + sec("team", "The team decided — please check",
+                  "The team answered these itself so the work could go on. Keep the answer or change it.",
+                  [_team_answer_card(q, static) for q in team], "Nothing to check")
+            + sec("done", "Answered", "Settled answers. They count like the spec itself.",
+                  [_answered_card(q) for q in reversed(done)], "No answers yet"))
+    return page("Questions", body, active="/questions", project=project, state=state)
+
+
+def help_page(project, state):
+    steps = "".join(
+        f"<div class='hstep {state.d['stages'].get(s, {}).get('status', 'pending')}'><span class='n'>{i}</span>"
+        f"<div><b>{html.escape(STAGE_LABEL.get(s, s))}</b><span>{html.escape(plain.STAGE_PLAIN.get(s, ''))}</span></div></div>"
+        for i, s in enumerate(pipeline.STAGE_IDS, 1))
+    body = (header("How this works", "In one minute, without the jargon.", "Help")
+            + "<div class='card plain'><div class='pl-row'><span class='pl-i'>🎯</span><b>The goal</b><span>"
+              "A team of AI agents builds a test bench that proves a hardware block does what its spec says. "
+              "They write the documents, the code and the tests; you make the decisions.</span></div>"
+              "<div class='pl-row'><span class='pl-i'>🙋</span><b>What you do</b><span>Three things only: "
+              "<b>answer questions</b> the spec left open, <b>approve</b> the three main documents (the spec, "
+              "the rules list and the test plan), and <b>decide</b> when the team is stuck. Everything waiting "
+              "for you is on the Progress page, with a red number in the menu.</span></div>"
+              "<div class='pl-row'><span class='pl-i'>🤖</span><b>What the team does alone</b><span>Everything "
+              "else. When it has to guess, it writes down the guess and goes on; you see those guesses under "
+              "“Decided without you” and can change any of them.</span></div></div>"
+            + "<h2 class='sec'>The steps</h2><div class='hsteps'>" + steps + "</div>"
+            + "<h2 class='sec'>Words you will see</h2><div class='card'>" + plain.glossary_html() + "</div>")
+    return page("Help", body, active="/help", project=project, state=state)
+
+
 # ---------------------------------------------------------------------------
 # Documents
 # ---------------------------------------------------------------------------
@@ -897,14 +1049,19 @@ def _doc_rich(project, name, title, active, path, text, content, toc):
     except Exception:
         pass
     body_html = docview.sectioned(docview.decorate(content, qinfo))
+    if name == "al":
+        body_html = docview.al_howto() + docview.al_colours(body_html)
     rows = content.count("<tr>")
-    filt = ("<div class='dfilter'><input type='text' placeholder='Filter table rows… (ID, test, word)' "
-            "oninput=\"var v=this.value.toLowerCase();document.querySelectorAll('.sheet tbody tr').forEach("
+    ph = "Search the rules… (an ID like CNT-01, or any word)" if name == "al" else "Filter table rows… (ID, test, word)"
+    filt = ("<div class='dfilter'><input type='text' placeholder='" + ph + "' "
+            "oninput=\"var v=this.value.toLowerCase();document.querySelectorAll('.sheet tbody tr,.sheet .rule').forEach("
             "function(r){if(r.closest('.glance'))return;r.style.display=r.textContent.toLowerCase().indexOf(v)<0?'none':''})\">"
             f"<span class='muted small'>{rows} rows</span></div>") if rows > 12 else ""
+    if name == "al" and filt:
+        filt = re.sub(r"<span class='muted small'>\d+ rows</span>", "", filt)
     toc_html = "".join(f"<a class='l{lvl}' href='#{slug}'>{_inline(t)}</a>" for lvl, t, slug in toc if lvl in (2, 3))
     rel = os.path.relpath(path, project.root)
-    sheet = (f"<div class='sheet'>" + docview.hero(title, name, text, rel, gate, project, os.path.getmtime(path))
+    sheet = (f"<div class='sheet{' al' if name == 'al' else ''}'>" + docview.hero(title, name, text, rel, gate, project, os.path.getmtime(path))
              + body_html + "</div>")
     body = (f"<style>{docview.CSS}</style>"
             + (f"<div class='doc2'><aside class='toc'><b>Contents</b>{toc_html}</aside><div>{filt}{sheet}</div></div>"
@@ -1102,7 +1259,8 @@ def write_static(project, state):
         ("spec", "Verification spec", _main(doc_page(project, "spec"))),
         ("al", "Attribute list", _main(doc_page(project, "al"))),
         ("vp", "Verification plan", _main(doc_page(project, "vp"))),
-        ("questions", "Questions", _main(doc_page(project, "spec_questions"))),
+        ("questions", "Questions", _main(questions_page(project, state, static=True))),
+        ("help", "Help & words", _main(help_page(project, state))),
         ("trace", "Decisions in the AL", _main(doc_page(project, "spec_decisions_trace"))),
         ("decisions", "Decisions", _main(doc_page(project, "decisions"))),
         ("reviews", "Reviews", _main(reviews_page(state, project))),
@@ -1266,6 +1424,10 @@ def make_handler(project_root, commands, gate=None):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+            elif url.path == "/questions" or (url.path == "/doc" and q.get("name", [""])[0] == "spec_questions"):
+                self._send(questions_page(project, state))
+            elif url.path == "/help":
+                self._send(help_page(project, state))
             elif url.path == "/doc":
                 self._send(doc_page(project, q.get("name", [""])[0]))
             elif url.path == "/reviews":

@@ -476,3 +476,68 @@ class ModelUnderDutTests(unittest.TestCase):
         self.assertAlmostEqual(self.centre(svg, "DUT - x"), self.centre(svg, "Reference model"), delta=1)
         svg2, _ = diagram_blocks.svg(src.replace("group Checks [check]:", "group Checks [check] under Seq:"))
         self.assertAlmostEqual(self.centre(svg2, "Seq"), self.centre(svg2, "SVA"), delta=1)
+
+
+class PlainSiteTests(unittest.TestCase):
+    """The site for people who are not verification engineers: AL cards, questions page, help."""
+
+    def setUp(self):
+        import tempfile
+        from test_continue import make_project as mk
+        self.root = tempfile.mkdtemp(prefix="vai_plain_")
+        mk(self.root)
+
+    def test_al_as_coloured_rule_cards(self):
+        import config
+        import web
+        al = config.Project(self.root).al_file()
+        os.makedirs(os.path.dirname(al), exist_ok=True)
+        hdr = ("| ID | Attribute | Notes | Spec ref | Attribute Priority | Coverage Priority | Implemented | Checked | Coverage |\n"
+               "|---|---|---|---|---|---|---|---|---|\n")
+        with open(al, "w") as f:
+            f.write("# ctr AL\n\n## SYS — assumptions\n\n" + hdr + "| SYS-01 | Assumption: no stop | | 1.1 | | | | | |\n\n"
+                    "## CNT — Counting\n\n" + hdr
+                    + "| CNT-01 | The module shall count | not in the spec yet | 2.1 | High | High | V | X | en=1 once |\n"
+                    + "| | | | | | Low | | | en=1 for 1000 cycles |\n")
+        page = web.doc_page(config.Project(self.root), "al")
+        self.assertIn("class='sheet al'", page)
+        self.assertIn("class='rule sys'", page)
+        self.assertIn("Must be seen in the tests (2)", page)
+        self.assertIn("en=1 for 1000 cycles", page)
+        self.assertIn("class='cp low'", page)
+        self.assertIn("One card = one rule", page)
+        self.assertIn("<th>Rules</th>", page)
+        self.assertIn("abbr class='gl'", page)          # a glossary word explained on hover
+
+    def test_questions_page_three_groups_and_keep(self):
+        import config
+        import web
+        from state import State
+        p = config.Project(self.root)
+        st = State(p)
+        st.d["questions"] = [
+            {"id": "Q1", "question": "Sticky?", "answer": "sticky", "self_answered": True, "blocking": False,
+             "from_role": "al_author", "options": ["sticky", "one cycle"], "recommended": "sticky"},
+            {"id": "Q2", "question": "Read only?", "answer": None, "blocking": True, "from_role": "al_author",
+             "options": [], "spec_ref": "4.2"},
+            {"id": "Q3", "question": "Limit 0?", "answer": "wrap", "blocking": False, "from_role": "al_author"}]
+        page = web.questions_page(p, st)
+        for s in ("Waiting for you", "The team decided", "Keep the team", "Answer Q2", "Answered"):
+            self.assertIn(s, page)
+        self.assertIn("Questions", web.page("x", "", project=p, state=st))
+        self.assertIn("Help", web.help_page(p, st))
+
+    def test_keeping_the_team_answer_reopens_nothing(self):
+        import types
+        import config
+        import vmanager
+        from state import State
+        p = config.Project(self.root)
+        st = State(p)
+        st.d["questions"] = [{"id": "Q1", "question": "Sticky?", "answer": "sticky", "self_answered": True,
+                              "blocking": False, "from_role": "al_author", "options": [], "spec_ref": "1"}]
+        st.d["stages"]["al"] = {"status": "done", "authored": True}
+        vmanager.cmd_answer(p, st, types.SimpleNamespace(id="Q1", text="sticky", choice=None))
+        q = st.d["questions"][0]
+        self.assertTrue(q["confirmed"])
+        self.assertEqual(st.d["stages"]["al"]["status"], "done")
