@@ -391,3 +391,23 @@ class AutonomyQuestionTests(AutonomyTests):
         self.assertTrue(q["self_answered"])
         self.assertEqual(d["gates"].get("al"), "pending")
         self.assertTrue(any(a["kind"] == "question" and a["ref"] == q["id"] for a in d["auto_decisions"]))
+
+
+class OlderQuestionsTests(AutonomyTests):
+    def test_questions_waiting_before_autonomy_get_the_agents_answer(self):
+        make_project(self.proj)
+        self.set_rule("autonomy", {"enabled": False})
+        self.vm("rules", "confirm", check=True)
+        self.env["FAKE_AL_Q"] = os.path.join(self.tmp, "al_q")
+        self.vm("run", "--until", "al")
+        q = [q for q in self.state()["questions"] if q["from_role"] == "al_author"][0]
+        self.assertIsNone(q["answer"], "autonomy off: it waits for you")
+        self.set_rule("autonomy", {"enabled": True})
+        self.vm("rules", "confirm", check=True)
+        self.vm("run", "--until", "al")
+        d = self.state()
+        q = [q for q in d["questions"] if q["from_role"] == "al_author"][0]
+        self.assertEqual(q["answer"], "sticky until read")
+        self.assertTrue(q["self_answered"])
+        self.assertTrue(any(a["ref"] == q["id"] and "was waiting for you" in a["why"]
+                            for a in d["auto_decisions"]))

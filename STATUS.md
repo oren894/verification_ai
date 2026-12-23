@@ -331,7 +331,9 @@ coverage. Requirements the owner set:
   `dut_bugs.pause_on_new`.
 - `shared/rules/spec_questions.md` rewritten: the assumption is the answer for
   now; ask only what changes what is built or checked.
-- Not done: open questions asked of you before this change still wait for you.
+- Open questions asked of you before this change get the asking agent's answer at the
+  next `run` (except spec_analyst/spec_reviewer questions when `spec_analysis.self_answer`
+  is off), each listed as decided without you.
 - Tests: 47 pass on 3.13 and 3.9 (rule change does not stop, autonomy off
   stops, agent retried, author question decided by the author).
 

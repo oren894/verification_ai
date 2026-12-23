@@ -1421,6 +1421,21 @@ def run(project, state, only=None, until=None):
                             f"{rc['id']} ({rc['from_role']}) kept for the next sign-off: "
                             f"{rc['proposed_change'][:160]}", "the team goes on with the current rules",
                             ref=rc["id"])
+    if autonomous(project):   # questions asked of you before autonomy: the asking agent's answer
+        for q in state.d["questions"]:
+            if q["answer"] is not None:
+                continue
+            if q["from_role"] in ("spec_analyst", "spec_reviewer") and not self_answering(project):
+                continue      # spec_analysis.self_answer off: the spec questions stay yours
+            ans = q.get("assumption") or q.get("recommended") or ((q.get("options") or [None])[0])
+            if not ans:
+                continue
+            _record_self_answer(project, state, q, ans, stage=_stage_of(state, q["from_role"]))
+            auto_decide(project, state, _stage_of(state, q["from_role"]), "question",
+                        f"{q['id']} ({q['from_role']}): {q['question'][:160]} → {str(ans)[:120]}",
+                        "was waiting for you; answered with the asking agent's own answer",
+                        ref=q["id"])
+        write_questions_doc(project, state)
     if needs_explaining(project, state):
         clarify_questions(project, state)   # items raised before the question_writer explained them
     for stage_id, author, task, reviewers, two_way in STAGES:

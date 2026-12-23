@@ -119,6 +119,8 @@ Rule `autonomy` (on by default). Between sign-offs the team does not stop for:
   on with the open notes recorded;
 - **analyst/reviewer disputes** on a failure: the reviewer's verdict stands;
 - **a failed agent run**: retried `agent_retries` times (1) first.
+- **questions already waiting for you** when autonomy is on: answered the
+  same way at the next `run`.
 
 Each is listed as "decided without you" on the next sign-off card; approving
 the gate accepts them. The run still stops at the sign-offs (spec, AL, VP),
