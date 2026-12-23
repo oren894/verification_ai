@@ -352,7 +352,7 @@ coverage. Requirements the owner set:
 
 - `manager/plain.py`: glossary, plain step texts, menu hints, "In plain words".
 - Theme: readable font, larger text. AL as one Excel-style table
-  (`docview.al_table`: group bands, merged rule cells, priority and V / X fills), AL numbers (rules, test
+  (`docview.al_table`: group rows, merged rule cells, soft priority and V / X tags), AL numbers (rules, test
   situations, built, checked). `/questions` (three groups, keep/change the
   team's answer), `/help`; `/doc?name=spec_questions` goes to `/questions`.
 - `cmd_answer`: keeping the team's own answer sets `confirmed`, reopens nothing.

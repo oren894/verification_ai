@@ -67,27 +67,38 @@ CSS = """
 .dfilter{position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;padding:8px 0;margin:0 auto 8px;
   max-width:980px;background:linear-gradient(var(--bg) 80%,transparent)}
 .dfilter input{flex:1;max-width:420px}
-/* the attribute list: one plain table like the team's Excel AL — black grid, centred text, light-blue
-   group rows, the rule's cells merged over its coverage rows, colour only on priority and V / X */
-.alx{border-collapse:collapse;width:100%;font-family:Arial,"Liberation Sans",sans-serif;font-size:14.5px;
-  border:1.5px solid #000;margin:6px 0 24px}
-.sheet .alx th,.sheet .alx td{border:1px solid #000;padding:6px 7px;text-align:center;vertical-align:middle;
-  background:#fff;color:#000;white-space:normal;line-height:1.45}
-.sheet .alx th{font-weight:700;font-size:14px;background:#fff}
-.sheet.al{max-width:1320px;padding:40px 32px 48px}
-.dfilter.alf{max-width:1280px}
+/* the attribute list: the team's Excel AL layout (one table, a row per group, a rule's cells merged
+   over its coverage rows), drawn calmer: light grid, soft fills, long text left, colour as small tags */
+.alx{border-collapse:separate;border-spacing:0;width:100%;font-size:14.5px;margin:6px 0 24px;
+  border:1px solid #cfd6e0;border-radius:10px;overflow:hidden}
+.sheet .alx th,.sheet .alx td{border:0;border-right:1px solid #e3e8ef;border-bottom:1px solid #e3e8ef;
+  padding:8px 9px;text-align:center;vertical-align:middle;color:#1f2733;white-space:normal;line-height:1.5}
+.sheet .alx th:last-child,.sheet .alx td:last-child{border-right:0}
 .sheet table.alx tbody tr td{background:#fff}
-.sheet .alx tr.band td{background:#b4c6e7!important;font-weight:700;font-size:15px;padding:6px 9px;scroll-margin-top:60px}
-.sheet .alx td.rid{background:#f4b183!important;font-weight:700;white-space:nowrap}
-.sheet .alx tbody.sys td.rid{background:#d9d9d9!important}
-.sheet .alx td.att{min-width:200px}.sheet .alx td.cov{min-width:150px}.sheet .alx td.nt{min-width:130px}
-.sheet .alx td.p-high,.sheet .alx td.x{background:#ff0000!important}
-.sheet .alx td.p-medium{background:#ffc000!important}
-.sheet .alx td.p-low,.sheet .alx td.v{background:#92d050!important}
-.sheet .alx td.w{background:#d9c3f5!important}
-.sheet table.alx tbody.att:hover tr td{background:#f3f6fb}
+.sheet .alx th{background:#f3f6fa;color:#334155;font-weight:700;font-size:13px;letter-spacing:.01em;
+  border-bottom:2px solid #cfd6e0;position:sticky;top:0;z-index:2}
+.sheet .alx tr.band td{background:#e8effa!important;color:#1f4e89;font-weight:700;font-size:15px;text-align:left;
+  padding:8px 14px;border-left:4px solid #1f4e89;border-bottom:1px solid #cfd6e0;scroll-margin-top:60px}
+.sheet .alx td.rid{background:#fdf3ea!important;color:#9a4a12;font-weight:700;white-space:nowrap;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13.5px}
+.sheet .alx tbody.sys td.rid{background:#f1f3f6!important;color:#475569}
+.sheet .alx tbody.sys td.att{color:#475569;font-style:italic}
+.sheet .alx td.att{text-align:left;font-weight:600;min-width:190px}
+.sheet .alx td.nt{text-align:left;color:#475569;font-size:14px;min-width:110px}
+.sheet .alx td.cov{text-align:left;min-width:140px}
+.sheet .alx tbody.att tr:first-child td{border-top:1px solid #cfd6e0}
+.sheet .alx .tag{display:inline-block;white-space:nowrap;min-width:58px;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:700}
+.sheet .alx .tag.p-high{background:#fde2e1;color:#b42318}
+.sheet .alx .tag.p-medium{background:#fef0c7;color:#a15c07}
+.sheet .alx .tag.p-low{background:#e7f6ec;color:#2b7a47}
+.sheet .alx .tag.v{background:#dcf5e5;color:#13703d;min-width:0}
+.sheet .alx .tag.x{background:#eef1f5;color:#64748b;min-width:0}
+.sheet .alx .tag.w{background:#efe7fd;color:#6d28d9;min-width:0}
+.sheet table.alx tbody.att:hover tr td{background:#f8fafd}
+.sheet.al{max-width:1320px;padding:40px 32px 48px}
+.dfilter.alf{max-width:1320px}
 .sheet .alx .idp,.sheet .alx .id{background:none;border:0;padding:0;font:inherit;color:inherit}
-.asm{font-weight:700}
+.asm{font-weight:700;color:#9a6700}
 @media (max-width:1100px){.doc2{grid-template-columns:1fr}.doc2 .toc{position:static}.sheet{padding:28px 22px}}
 @media print{.side,.toc,.dfilter,.cover .acts,.copy,.top{display:none!important}.doc2{display:block}
   .main{padding:0!important}.sheet{border:0;box-shadow:none;padding:0;max-width:none}
@@ -282,9 +293,9 @@ def al_table(content):
 
             def cell(h, cls="", rs=""):
                 fcls, word = _flag(h)
-                inner = word if word else h
-                c = " ".join(x for x in (cls, fcls) if x)
-                return f"<td{rs}" + (f" class='{c}'" if c else "") + f">{inner}</td>"
+                shown = {"V": "✓ Yes", "X": "✗ Not yet", "W": "Waived"}.get(word, word)
+                inner = f"<span class='tag {fcls}'>{shown}</span>" if word else h
+                return f"<td{rs}" + (f" class='{cls}'" if cls else "") + f">{inner}</td>"
             body = ""
             for i, r in enumerate(g):
                 body += "<tr>"

@@ -507,10 +507,10 @@ class PlainSiteTests(unittest.TestCase):
         self.assertIn("<tr class='band'><td colspan='9'", page)          # a light-blue row per group
         self.assertIn("<tbody class='att sys'>", page)
         self.assertIn("<td rowspan='2' class='rid'>CNT-01</td>", page)    # merged over its 2 coverage rows
-        self.assertIn("class='p-high'>High</td>", page)
-        self.assertIn("class='p-low'>Low</td>", page)
-        self.assertIn("class='v'>V</td>", page)
-        self.assertIn("class='x'>X</td>", page)
+        self.assertIn("<span class='tag p-high'>High</span>", page)
+        self.assertIn("<span class='tag p-low'>Low</span>", page)
+        self.assertIn("<span class='tag v'>✓ Yes</span>", page)
+        self.assertIn("<span class='tag x'>✗ Not yet</span>", page)
         self.assertIn("en=1 for 1000 cycles", page)
         self.assertIn("<th>Rules</th>", page)
         self.assertIn("abbr class='gl'", page)          # a glossary word explained on hover

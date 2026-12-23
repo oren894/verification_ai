@@ -182,9 +182,9 @@ words with a hover explanation; a **Questions** page in three groups
 (waiting for you, the team decided — keep or change it, answered); a **Help &
 words** page (how it works in a minute, the steps, a glossary); jargon in the
 documents underlined with its meaning on hover. The attribute list is one plain
-table like the team's Excel AL: black grid, centred text, a light-blue row per
-group, each rule's cells merged down over its coverage rows, colour only on
-priority (red / orange / green) and Implemented / Checked (V green, X red). Keeping the team's
+table laid out like the team's Excel AL (a row per group, each rule's cells
+merged down over its coverage rows), drawn calmly: light grid, long text on
+the left, priority and Implemented / Checked as small soft tags. Keeping the team's
 answer to a question reopens nothing.
 
 ### Architecture diagrams
