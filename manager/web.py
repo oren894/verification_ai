@@ -1050,22 +1050,24 @@ def _doc_rich(project, name, title, active, path, text, content, toc):
         pass
     body_html = docview.sectioned(docview.decorate(content, qinfo))
     if name == "al":
-        body_html = docview.al_howto() + docview.al_colours(body_html)
+        body_html = docview.al_table(body_html)
     rows = content.count("<tr>")
+    sel = ".sheet .alx tbody.att" if name == "al" else ".sheet tbody tr"
     ph = "Search the rules… (an ID like CNT-01, or any word)" if name == "al" else "Filter table rows… (ID, test, word)"
     filt = ("<div class='dfilter'><input type='text' placeholder='" + ph + "' "
-            "oninput=\"var v=this.value.toLowerCase();document.querySelectorAll('.sheet tbody tr,.sheet .rule').forEach("
+            "oninput=\"var v=this.value.toLowerCase();document.querySelectorAll('" + sel + "').forEach("
             "function(r){if(r.closest('.glance'))return;r.style.display=r.textContent.toLowerCase().indexOf(v)<0?'none':''})\">"
             f"<span class='muted small'>{rows} rows</span></div>") if rows > 12 else ""
     if name == "al" and filt:
         filt = re.sub(r"<span class='muted small'>\d+ rows</span>", "", filt)
+        filt = filt.replace("<div class='dfilter'>", "<div class='dfilter alf'>", 1)
     toc_html = "".join(f"<a class='l{lvl}' href='#{slug}'>{_inline(t)}</a>" for lvl, t, slug in toc if lvl in (2, 3))
     rel = os.path.relpath(path, project.root)
     sheet = (f"<div class='sheet{' al' if name == 'al' else ''}'>" + docview.hero(title, name, text, rel, gate, project, os.path.getmtime(path))
              + body_html + "</div>")
     body = (f"<style>{docview.CSS}</style>"
             + (f"<div class='doc2'><aside class='toc'><b>Contents</b>{toc_html}</aside><div>{filt}{sheet}</div></div>"
-               if toc_html else f"{filt}{sheet}")
+               if toc_html and name != "al" else f"{filt}{sheet}")
             + f"<script>{docview.JS}</script>")
     return page(title, body, active=active, project=project)
 

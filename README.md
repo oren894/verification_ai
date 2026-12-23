@@ -181,9 +181,10 @@ Progress (done / now / next / what we need from you); step names in plain
 words with a hover explanation; a **Questions** page in three groups
 (waiting for you, the team decided — keep or change it, answered); a **Help &
 words** page (how it works in a minute, the steps, a glossary); jargon in the
-documents underlined with its meaning on hover. The attribute list is shown as
-coloured cards, one per rule, a colour per group, its test situations listed
-inside with a priority dot, and a "how to read this" box. Keeping the team's
+documents underlined with its meaning on hover. The attribute list is one plain
+table like the team's Excel AL: black grid, centred text, a light-blue row per
+group, each rule's cells merged down over its coverage rows, colour only on
+priority (red / orange / green) and Implemented / Checked (V green, X red). Keeping the team's
 answer to a question reopens nothing.
 
 ### Architecture diagrams

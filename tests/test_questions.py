@@ -487,7 +487,7 @@ class PlainSiteTests(unittest.TestCase):
         self.root = tempfile.mkdtemp(prefix="vai_plain_")
         mk(self.root)
 
-    def test_al_as_coloured_rule_cards(self):
+    def test_al_as_one_excel_style_table(self):
         import config
         import web
         al = config.Project(self.root).al_file()
@@ -501,11 +501,17 @@ class PlainSiteTests(unittest.TestCase):
                     + "| | | | | | Low | | | en=1 for 1000 cycles |\n")
         page = web.doc_page(config.Project(self.root), "al")
         self.assertIn("class='sheet al'", page)
-        self.assertIn("class='rule sys'", page)
-        self.assertIn("Must be seen in the tests (2)", page)
+        self.assertEqual(page.count("<table class='alx'>"), 1)           # one table, like the Excel AL
+        self.assertIn("<th>ID</th>", page)
+        self.assertNotIn("<th><tr>", page)
+        self.assertIn("<tr class='band'><td colspan='9'", page)          # a light-blue row per group
+        self.assertIn("<tbody class='att sys'>", page)
+        self.assertIn("<td rowspan='2' class='rid'>CNT-01</td>", page)    # merged over its 2 coverage rows
+        self.assertIn("class='p-high'>High</td>", page)
+        self.assertIn("class='p-low'>Low</td>", page)
+        self.assertIn("class='v'>V</td>", page)
+        self.assertIn("class='x'>X</td>", page)
         self.assertIn("en=1 for 1000 cycles", page)
-        self.assertIn("class='cp low'", page)
-        self.assertIn("One card = one rule", page)
         self.assertIn("<th>Rules</th>", page)
         self.assertIn("abbr class='gl'", page)          # a glossary word explained on hover
 

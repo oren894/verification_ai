@@ -67,45 +67,27 @@ CSS = """
 .dfilter{position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;padding:8px 0;margin:0 auto 8px;
   max-width:980px;background:linear-gradient(var(--bg) 80%,transparent)}
 .dfilter input{flex:1;max-width:420px}
-/* the attribute list: a colour per group, rows easy to tell apart, plain-word statuses */
-.sheet.al .prose h3{background:var(--acc,#1f4e89);border-radius:8px 8px 0 0;padding:10px 14px;margin-bottom:0}
-.sheet.al .tw{margin-top:0;border-top:4px solid var(--acc,#1f4e89)}
-.sheet.al th{background:var(--accl,#eaf1fb);color:var(--acc,#1f4e89);border-color:var(--accb,#c5cdd8);font-size:13px}
-.sheet.al td{border-color:#e1e6ee}
-.sheet.al tbody tr:nth-child(odd) td{background:#fff}
-.sheet.al tr.attr td{background:#fff;border-top:2px solid var(--accb,#c5cdd8)}
-.sheet.al tr.attr td:nth-child(2){font-weight:600;color:#14202e}
-.sheet.al tr.cont td{background:#fafbfd;color:#4a5668;border-top:0}
-.sheet.al tr.cont td:last-child::before{content:"↳ ";color:var(--acc,#1f4e89);font-weight:700}
-.sheet.al tr.sys td{background:#fff8e6}
-.sheet.al tbody tr:hover td{background:var(--accl,#eaf1fb)}
-.sheet.al .id,.sheet.al .idp{background:var(--accl,#eaf1fb);color:var(--acc,#1f4e89);border:1px solid var(--accb,#c5cdd8);
-  font-weight:700;border-radius:6px;padding:2px 7px}
-.sheet.al .id .idp{background:none;border:0;padding:0}
-.rules{display:grid;gap:10px;padding:12px;background:var(--accl,#eaf1fb);border:1px solid var(--accb,#c5cdd8);
-  border-top:0;border-radius:0 0 8px 8px;margin-bottom:22px}
-.rule{background:#fff;border:1px solid var(--accb,#c5cdd8);border-left:5px solid var(--acc,#1f4e89);border-radius:8px;
-  padding:12px 16px}
-.rule.sys{border-left-color:#d4a72c;background:#fffbf0}
-.rule .rh{display:flex;gap:12px;align-items:baseline}
-.rule .rt{font-size:16.5px;font-weight:600;color:#14202e;line-height:1.5}
-.rule .rchips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0}
-.rule .rk{font-size:12.5px;color:#64748b;margin-left:10px}.rule .rk:first-child{margin-left:0}
-.rule .rn{margin-top:8px;font-size:15px;color:#334155;background:#f8fafc;border-radius:6px;padding:6px 10px}
-.rule .rmeta{font-size:13px;color:#64748b;margin-top:4px}
-.rule .cases{margin-top:10px;border-top:1px dashed #e2e8f0;padding-top:8px}
-.rule .cases b{font-size:13px;color:var(--acc,#1f4e89);letter-spacing:.02em}
-.rule .cases ul{margin:4px 0 0;padding:0;list-style:none;display:grid;gap:3px}
-.rule .cases li{display:flex;gap:9px;align-items:center;font-size:15px;color:#334155}
-.cp{flex:none;width:10px;height:10px;border-radius:50%;background:#cbd5e1}
-.cp.high{background:#ef4444}.cp.medium{background:#f59e0b}.cp.low{background:#94a3b8}
-.sheet.al .prose h3{border-radius:8px 8px 0 0;margin-bottom:0}
-.asm{background:#fff1cc;color:#7a4b00;border-radius:4px;padding:0 5px;font-weight:700;font-size:.92em}
-.howto{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:0 0 26px}
-.howto div{border:1px solid #e3e7ee;border-radius:10px;padding:11px 13px;background:#fbfcfe;font-size:14.5px;line-height:1.5}
-.howto b{display:block;margin-bottom:3px;color:#1f4e89;font-size:14.5px}
-.howto .chip{margin:2px 2px 0 0}
-.sheet .glance td{font-size:24px}
+/* the attribute list: one plain table like the team's Excel AL — black grid, centred text, light-blue
+   group rows, the rule's cells merged over its coverage rows, colour only on priority and V / X */
+.alx{border-collapse:collapse;width:100%;font-family:Arial,"Liberation Sans",sans-serif;font-size:14.5px;
+  border:1.5px solid #000;margin:6px 0 24px}
+.sheet .alx th,.sheet .alx td{border:1px solid #000;padding:6px 7px;text-align:center;vertical-align:middle;
+  background:#fff;color:#000;white-space:normal;line-height:1.45}
+.sheet .alx th{font-weight:700;font-size:14px;background:#fff}
+.sheet.al{max-width:1320px;padding:40px 32px 48px}
+.dfilter.alf{max-width:1280px}
+.sheet table.alx tbody tr td{background:#fff}
+.sheet .alx tr.band td{background:#b4c6e7!important;font-weight:700;font-size:15px;padding:6px 9px;scroll-margin-top:60px}
+.sheet .alx td.rid{background:#f4b183!important;font-weight:700;white-space:nowrap}
+.sheet .alx tbody.sys td.rid{background:#d9d9d9!important}
+.sheet .alx td.att{min-width:200px}.sheet .alx td.cov{min-width:150px}.sheet .alx td.nt{min-width:130px}
+.sheet .alx td.p-high,.sheet .alx td.x{background:#ff0000!important}
+.sheet .alx td.p-medium{background:#ffc000!important}
+.sheet .alx td.p-low,.sheet .alx td.v{background:#92d050!important}
+.sheet .alx td.w{background:#d9c3f5!important}
+.sheet table.alx tbody.att:hover tr td{background:#f3f6fb}
+.sheet .alx .idp,.sheet .alx .id{background:none;border:0;padding:0;font:inherit;color:inherit}
+.asm{font-weight:700}
 @media (max-width:1100px){.doc2{grid-template-columns:1fr}.doc2 .toc{position:static}.sheet{padding:28px 22px}}
 @media print{.side,.toc,.dfilter,.cover .acts,.copy,.top{display:none!important}.doc2{display:block}
   .main{padding:0!important}.sheet{border:0;box-shadow:none;padding:0;max-width:none}
@@ -250,95 +232,79 @@ def sectioned(content):
     return f"<div class='prose'>{content}</div>"
 
 
-# a colour per AL group: (strong, light, border)
-GROUP_COLOURS = [("#1f4e89", "#eaf1fb", "#bcd0ea"), ("#0f766e", "#e6f6f3", "#a7ddd3"),
-                 ("#7c3aed", "#f1ebfe", "#cdb9f7"), ("#b45309", "#fdf1e3", "#f0cf9f"),
-                 ("#be185d", "#fdeaf3", "#f3b6d1"), ("#15803d", "#e9f7ee", "#a9dcb9"),
-                 ("#0369a1", "#e6f3fb", "#a6d2ee"), ("#9f1239", "#fdecef", "#f1b3bf"),
-                 ("#4d7c0f", "#f0f7e4", "#c3dd9a"), ("#6d28d9", "#efe9fd", "#c8b6f5")]
+def _txt(h):
+    return re.sub(r"<[^>]+>", "", h).strip()
 
 
-def al_colours(content):
-    """The attribute list in colour: every group section gets its own colour; an attribute's first
-    row is bold, its further coverage cases are lighter rows under it; the SYS assumptions are amber."""
+def _flag(h):
+    """Class for a priority or V / X cell, like the fills of the Excel AL."""
+    t = _txt(h).lower().replace("✓", "v").replace("✗", "x")
+    t = {"✓ yes": "v", "yes": "v", "v yes": "v", "x not yet": "x", "not yet": "x", "no": "x"}.get(t, t)
+    if t in ("high", "medium", "low"):
+        return f"p-{t}", t.capitalize()
+    if t in ("v", "x", "w"):
+        return t, t.upper()
+    return "", None
+
+
+def al_table(content):
+    """The attribute list as one table, like the team's Excel AL: a light-blue row per group, each rule's
+    ID / attribute / notes / priority / implemented / checked merged down over its coverage cases."""
     parts = re.split(r"(?=<h3[\s>])", content)
-    out = []
-    for i, part in enumerate(parts):
-        if not part.startswith("<h3"):
-            out.append(part)
+    head, bodies, rest = None, [], []
+    pre = parts[0]
+    for part in parts[1:]:
+        m = re.match(r"<h3([^>]*)>(.*?)</h3>", part, re.S)
+        t = re.search(r"<div class='tw'>\s*<table>(.*?)</table>\s*</div>", part, re.S)
+        rows = [re.findall(r"<td[^>]*>(.*?)</td>", r, re.S)
+                for r in re.findall(r"<tr[^>]*>(.*?)</tr>", t.group(1), re.S)] if t else []
+        rows = [r for r in rows if r]
+        if not (m and rows and all(len(r) >= 9 for r in rows)):
+            rest.append(part)
             continue
-        strong, light, border = GROUP_COLOURS[(i - 1) % len(GROUP_COLOURS)] if i else GROUP_COLOURS[0]
-        sys_ = bool(re.match(r"<h3[^>]*>\s*(?:<[^>]+>)*\s*SYS\b", part))
-        part = f"<div class='grp' style='--acc:{strong};--accl:{light};--accb:{border}'>{part}</div>"
+        if head is None:
+            head = re.findall(r"<th(?:\s[^>]*)?>(.*?)</th>", t.group(1), re.S)[:9]
+        ida = re.search(r"id=['\"]([^'\"]+)", m.group(1))
+        title = _txt(m.group(2))
+        sys_ = bool(re.match(r"SYS\b", title))
+        out = (f"<tbody class='band'><tr class='band'><td colspan='9'"
+               + (f" id='{ida.group(1)}'" if ida else "") + f">{m.group(2)}</td></tr></tbody>")
+        groups, cur = [], None
+        for r in rows:
+            if _txt(r[0]) or cur is None:
+                cur = []
+                groups.append(cur)
+            cur.append(r)
+        for g in groups:
+            n = len(g)
+            span = f" rowspan='{n}'" if n > 1 else ""
+            first = g[0]
 
-        def row(m):
-            cells = re.findall(r"<td[^>]*>(.*?)</td>", m.group(0), re.S)
-            if not cells:
-                return m.group(0)
-            first = re.sub(r"<[^>]+>", "", cells[0]).strip()
-            cls = "sys" if sys_ else ("attr" if first else "cont")
-            return m.group(0).replace("<tr>", f"<tr class='{cls}'>", 1)
-        part = re.sub(r"<tr>.*?</tr>", row, part, flags=re.S)
-        part = re.sub(r"<div class='tw'>\s*<table>.*?</table>\s*</div>", lambda m: _rule_cards(m.group(0), sys_),
-                      part, flags=re.S)
-        out.append(part)
-    html_ = "".join(out)
-    return re.sub(r"\b(Assumption|Assumed|TBD)\b(:?)", r"<span class='asm'>\1\2</span>", html_)
-
-
-def _rule_cards(table, sys_):
-    """An AL table as cards: one card per rule, its test situations listed inside it."""
-    rows = re.findall(r"<tr[^>]*>(.*?)</tr>", table, re.S)
-    body = [re.findall(r"<td[^>]*>(.*?)</td>", r, re.S) for r in rows]
-    body = [c for c in body if c]
-    if not body or any(len(c) < 9 for c in body):
-        return table                       # not the AL's nine columns: keep the table
-
-    def txt(h):
-        return re.sub(r"<[^>]+>", "", h).strip()
-    cards, cur = [], None
-    for c in body:
-        if txt(c[0]):
-            cur = {"c": c, "cases": []}
-            cards.append(cur)
-        if cur is not None and txt(c[8]):
-            cur["cases"].append((c[5], c[8]))
-    out = ""
-    for r in cards:
-        c = r["c"]
-        if sys_:
-            out += (f"<div class='rule sys'><div class='rh'>{c[0]}<div class='rt'>{c[1]}</div></div>"
-                    + (f"<div class='rmeta'>Spec {c[3]}</div>" if txt(c[3]) else "") + "</div>")
-            continue
-        chips = ""
-        for label, cell in (("Importance", c[4]), ("Built", c[6]), ("Checked", c[7])):
-            if txt(cell):
-                chips += f"<span class='rk'>{label}</span>{cell}"
-        cases = "".join(f"<li><span class='cp {txt(p).lower()}' title='{txt(p)} priority'></span>{t}</li>"
-                        for p, t in r["cases"])
-        out += (f"<div class='rule'><div class='rh'>{c[0]}<div class='rt'>{c[1]}</div></div>"
-                f"<div class='rchips'>{chips}" + (f"<span class='rk'>Spec</span>{c[3]}" if txt(c[3]) else "") + "</div>"
-                + (f"<div class='rn'>{c[2]}</div>" if txt(c[2]) else "")
-                + (f"<div class='cases'><b>Must be seen in the tests ({len(r['cases'])})</b><ul>{cases}</ul></div>"
-                   if cases else "") + "</div>")
-    return f"<div class='rules'>{out}</div>"
-
-
-def al_howto():
-    """How to read the attribute list, in plain words."""
-    return ("<div class='howto'>"
-            "<div><b>One card = one rule</b>Each card is something the block must do. Its ID "
-            "(like <span class='idp'>CNT-01</span>) never changes.</div>"
-            "<div><b>Must be seen in the tests</b>The situations the tests must really create to show the rule "
-            "holds (the coverage cases). The dot is its priority.</div>"
-            "<div><b>Priority</b><span class='chip red'>High</span> the block cannot work without it · "
-            "<span class='chip amber'>Medium</span> useful, easy to check · "
-            "<span class='chip gray'>Low</span> minor or hard to check</div>"
-            "<div><b>Implemented / Checked</b><span class='chip green'>✓ yes</span> the test bench does it · "
-            "<span class='chip gray'>✗ not yet</span> still to do</div>"
-            "<div><b>Amber marks</b><span class='asm'>Assumption</span> something the spec does not say; "
-            "the team assumed it until you confirm. <span class='qref'>Q3</span> = the question it answers "
-            "(hover it).</div></div>")
+            def cell(h, cls="", rs=""):
+                fcls, word = _flag(h)
+                inner = word if word else h
+                c = " ".join(x for x in (cls, fcls) if x)
+                return f"<td{rs}" + (f" class='{c}'" if c else "") + f">{inner}</td>"
+            body = ""
+            for i, r in enumerate(g):
+                body += "<tr>"
+                if i == 0:
+                    body += (cell(f"{_txt(first[0])}", "rid", span) + cell(first[1], "att", span)
+                             + cell(first[2], "nt", span) + cell(first[3], "", span) + cell(first[4], "", span))
+                body += cell(r[5])
+                if i == 0:
+                    body += cell(first[6], "", span) + cell(first[7], "", span)
+                body += cell(r[8], "cov") + "</tr>"
+            out += f"<tbody class='att{' sys' if sys_ else ''}'>{body}</tbody>"
+        bodies.append(out)
+        rest_part = part[t.end():] if t else ""
+        if _txt(rest_part):
+            rest.append(rest_part)
+    if not bodies:
+        return content
+    thead = "<thead><tr>" + "".join(f"<th>{h}</th>" for h in head) + "</tr></thead>"
+    table = f"<div class='tw' style='overflow:visible'><table class='alx'>{thead}{''.join(bodies)}</table></div>"
+    return pre + table + "".join(rest)
 
 
 def hero(title, name, md, rel, gate, project=None, mtime=None):
