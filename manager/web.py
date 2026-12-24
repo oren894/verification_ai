@@ -1216,6 +1216,29 @@ def rules_page(project, state):
     return page("Rules", body, active="/rules", project=project, state=state)
 
 
+def _runspace_card(project, state):
+    """The run space: its size, what the cleaner would free, and a button."""
+    try:
+        import cleanup
+        items, total = cleanup.plan(project, state)
+    except Exception:
+        return ""
+    if not total:
+        return ""
+    free = sum(s for _, s, _ in items)
+    last = (state.d.get("last_cleanup") if state is not None else None) or {}
+    lastline = (f" Last cleaned {html.escape(last['when'])}: {cleanup.human(last.get('freed', 0))} freed."
+                if last.get("when") else "")
+    auto = project.rule("cleanup").get("auto", True)
+    btn = (form("/clean", [], f"Clean now (frees {cleanup.human(free)})") if items else
+           "<span class='muted small'>Nothing to clean.</span>")
+    return (f"<div class='card'><div class='card-h'><h3>Run space</h3>{chip(cleanup.human(total), 'slate')}</div>"
+            f"<p class='muted' style='margin:4px 0 10px'>Simulation outputs in <code>runspace/</code>. "
+            f"{'Cleaned automatically after every regression. ' if auto else ''}Kept: the newest passing runs of "
+            f"each test, failing runs a bug points at, the coverage database, the newest build.{lastline}</p>"
+            f"{btn}</div>")
+
+
 def runs_page(project, state=None):
     logdir = project.path(".vai", "logs")
     rows = ""
@@ -1241,6 +1264,7 @@ def runs_page(project, state=None):
                      f"<td>{chip(f'{v} reverted', 'red') if v else '<span class=muted>—</span>'}</td>"
                      f"<td>{_inline(str(summary))}</td></tr>")
     body = header("Agent runs", f"Every agent run, newest first. Total ${total:.2f}.", "Setup")
+    body += _runspace_card(project, state)
     body += ("<div class='tw' style='max-height:none'><table><thead><tr><th>When</th><th>Agent</th><th>Step</th>"
              "<th>Result</th><th class='num'>Cost</th><th>Ownership</th><th>Summary</th></tr></thead>"
              f"<tbody>{rows}</tbody></table></div>" if rows else empty("No agent runs yet", "Start with vmanager.py run."))
@@ -1476,6 +1500,13 @@ def make_handler(project_root, commands, gate=None):
                                 + f"<div class='card{' alert' if rc else ''}'><p>{html.escape(msg)}</p>"
                                   "<a class='btn' href='/'>Back to progress →</a></div>", active="/",
                                 project=project), 200 if rc == 0 else 409)
+                return
+            if action == "clean":    # the run space cleaner (a program; only inside runspace/)
+                import cleanup
+                cleanup.clean(project, state, quiet=True)
+                self.send_response(303)
+                self.send_header("Location", "/runs")
+                self.end_headers()
                 return
             if action == "submit":   # the Start run button: a grid job, only when pressed
                 import vmanager

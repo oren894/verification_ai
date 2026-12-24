@@ -548,3 +548,92 @@ class PlainSiteTests(unittest.TestCase):
         q = st.d["questions"][0]
         self.assertTrue(q["confirmed"])
         self.assertEqual(st.d["stages"]["al"]["status"], "done")
+
+
+class CleanupTests(unittest.TestCase):
+    """The run space cleaner removes only what is safe, only inside runspace/."""
+
+    def setUp(self):
+        import tempfile
+        from test_continue import make_project as mk
+        self.root = tempfile.mkdtemp(prefix="vai_clean_")
+        mk(self.root)
+        self.rs = os.path.join(self.root, "runspace")
+        os.makedirs(os.path.join(self.rs, "logs"), exist_ok=True)
+
+    def mk(self, rel, age_h, data="x" * 100, is_dir=False):
+        import time
+        p = os.path.join(self.rs, rel)
+        if is_dir:
+            os.makedirs(p, exist_ok=True)
+            with open(os.path.join(p, "lib.bin"), "w") as f:
+                f.write(data)
+        else:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as f:
+                f.write(data)
+        t = time.time() - age_h * 3600
+        os.utime(p, (t, t))
+        return p
+
+    def test_keeps_what_matters_removes_the_rest(self):
+        import json
+        import config
+        import cleanup
+        from state import State
+        p = config.Project(self.root)
+        st = State(p)
+        for i in range(5):                                      # 5 passing runs of t_a, oldest first
+            self.mk(f"logs/run_t_a_{i}.log", 50 - i)
+        self.mk("logs/run_t_b_1.log", 300)                      # failing, old (12 days)
+        self.mk("logs/run_t_b_2.log", 300)                      # failing, old, but a bug points at it
+        self.mk("logs/run_t_b_3.log", 2)                        # failing, recent
+        with open(os.path.join(self.rs, "logs", "results_1.json"), "w") as f:
+            json.dump([{"name": "t_b_1", "result": "fail"}, {"name": "t_b_2", "result": "fail"},
+                       {"name": "t_b_3", "result": "fail"}], f)
+        st.d["bugs"] = [{"id": "B1", "status": "closed", "title": "t", "log": "runspace/logs/run_t_b_2.log", "runs": []}]
+        lib_old = self.mk("xcelium_vai_t_a_0", 5, is_dir=True)
+        lib_new = self.mk("xcelium_vai_t_a_9", 0.1, is_dir=True)    # may still run
+        build = self.mk("xcelium_vai_compile", 50, is_dir=True)
+        cov = self.mk("cov_work/scope/t_a_0", 500, is_dir=True)
+        waves = self.mk("waves.shm", 100, is_dir=True)
+        job = self.mk("vai_run_job.out", 500)
+        outside = os.path.join(self.root, "docs", "keep.md")
+        os.makedirs(os.path.dirname(outside), exist_ok=True)
+        open(outside, "w").close()
+        n, freed, total = cleanup.clean(p, st, quiet=True)
+        gone = lambda rel: not os.path.exists(os.path.join(self.rs, rel))
+        self.assertTrue(gone("logs/run_t_a_0.log") and gone("logs/run_t_a_1.log") and gone("logs/run_t_a_2.log"))
+        self.assertFalse(gone("logs/run_t_a_3.log") or gone("logs/run_t_a_4.log"))   # newest 2 kept
+        self.assertTrue(gone("logs/run_t_b_1.log"))
+        self.assertFalse(gone("logs/run_t_b_2.log"))            # pinned by B1
+        self.assertFalse(gone("logs/run_t_b_3.log"))            # recent failure
+        self.assertFalse(os.path.exists(lib_old))
+        self.assertTrue(os.path.exists(lib_new) and os.path.exists(build) and os.path.exists(cov))
+        self.assertFalse(os.path.exists(waves))
+        self.assertTrue(os.path.exists(job) and os.path.exists(outside))
+        self.assertGreater(freed, 0)
+        self.assertEqual(st.d["last_cleanup"]["items"], n)
+
+    def test_dry_run_removes_nothing_and_links_are_not_followed(self):
+        import config
+        import cleanup
+        p = config.Project(self.root)
+        target = os.path.join(self.root, "important")
+        os.makedirs(target)
+        open(os.path.join(target, "f"), "w").close()
+        os.symlink(target, os.path.join(self.rs, "xcelium_vai_link"))
+        lib = self.mk("xcelium_vai_t_x_1", 5, is_dir=True)
+        cleanup.clean(p, None, dry_run=True, quiet=True)
+        self.assertTrue(os.path.exists(lib))
+        cleanup.clean(p, None, quiet=True)
+        self.assertFalse(os.path.exists(lib))
+        self.assertTrue(os.path.exists(os.path.join(target, "f")))
+
+    def test_prompts_put_real_life_scenarios_first(self):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for name in ("vp_author", "vp_reviewer", "sequences_author", "sequences_reviewer"):
+            with open(os.path.join(here, "agents", name + ".md")) as f:
+                text = f.read()
+            self.assertIn("eal-life", text, name)
+            self.assertIn("60%", text, name)

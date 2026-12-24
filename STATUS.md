@@ -348,6 +348,16 @@ coverage. Requirements the owner set:
 - Diagram row bands: dashed white frames.
 - Test: `DocPageTests`. 49 tests pass on 3.13 and 3.9.
 
+## Added: run space cleaner, real-life scenarios first
+
+- `manager/cleanup.py`, rule `cleanup`, `vmanager.py clean [--dry-run]`, auto
+  after `vai_sim regress`, dashboard card + POST /clean on Agent runs.
+- VP section 4 "Real-life scenarios" (sections renumbered 5–13), test kinds,
+  60% scenario share; sequences author/reviewer and VP reviewer updated.
+- Tests: CleanupTests. All pass on 3.13 and 3.9.
+- Note: a new rule changes the rules fingerprint: existing projects confirm
+  the rules once (`vmanager.py rules confirm`).
+
 ## Added: the site for everyone
 
 - `manager/plain.py`: glossary, plain step texts, menu hints, "In plain words".

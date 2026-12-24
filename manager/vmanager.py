@@ -2,6 +2,7 @@
 """vmanager — the manager agent of the verification team.
 
     vmanager.py init <project_dir> --block ctrl --specs "specs/*" ...
+    vmanager.py clean [--dry-run]          # clean the run space (cleanup rule)
     vmanager.py rules [list|show ID|set ID key=value|enable ID|disable ID|edit ID|confirm]
     vmanager.py run [--stage ID] [--until ID]
     vmanager.py status
@@ -589,6 +590,13 @@ def cmd_answer(project, state, args):
     print(f"{q['id']} answered")
 
 
+def cmd_clean(project, state, args):
+    """Clean the run space (see manager/cleanup.py and the cleanup rule)."""
+    import cleanup
+    cleanup.clean(project, state, dry_run=bool(getattr(args, "dry_run", False)))
+    return 0
+
+
 def cmd_resolve(project, state, args):
     e = state.find("escalations", args.id)
     choice = getattr(args, "choice", None)
@@ -814,6 +822,8 @@ def main(argv=None):
     p.add_argument("action", nargs="?")
     p.add_argument("note", nargs="?")
     sub.add_parser("explain", help="explain the waiting questions, rule changes and escalations now (question_writer)")
+    p = sub.add_parser("clean", help="clean the run space: old run libraries, logs, reports, waveforms (cleanup rule)")
+    p.add_argument("--dry-run", action="store_true", help="only list what would be removed")
     p = sub.add_parser("rule-change", help='rule-change RCn apply (one-click setting) | applied | rejected "why"')
     p.add_argument("id")
     p.add_argument("verdict")
@@ -829,7 +839,7 @@ def main(argv=None):
     state = State(project)
     commands = {"rules": cmd_rules, "approve": cmd_approve, "reject": cmd_reject,
                 "answer": cmd_answer, "resolve": cmd_resolve, "rule-change": cmd_rule_change,
-                "bug": cmd_bug, "submit": cmd_submit}
+                "bug": cmd_bug, "submit": cmd_submit, "clean": cmd_clean}
     if args.cmd == "web":
         import web
         web.serve(project.root, commands, host=args.host, port=args.port, share=args.share or None)
@@ -844,7 +854,8 @@ def main(argv=None):
                "approve": cmd_approve, "reject": cmd_reject, "answer": cmd_answer,
                "resolve": cmd_resolve, "rule-change": cmd_rule_change,
                "site": cmd_site, "supervision": cmd_supervision, "bug": cmd_bug,
-               "limits": cmd_limits, "submit": cmd_submit, "explain": cmd_explain}[args.cmd]
+               "limits": cmd_limits, "submit": cmd_submit, "explain": cmd_explain,
+               "clean": cmd_clean}[args.cmd]
     return handler(project, state, args) or 0
 
 

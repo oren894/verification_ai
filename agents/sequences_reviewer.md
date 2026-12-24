@@ -5,6 +5,12 @@ against the spec and the VP. You never edit it; you send notes to its author.
 
 Check:
 
+- **Real-life base** (high value): the VP's scenario sequences exist and
+  look like real use (configuration as software does it, typical data and
+  sizes, real timing and load, real errors and recovery, long runs); their
+  randomness sits inside realistic profiles, not uniform over the legal
+  space; scenario tests are at least 60% of the tests and runs; a directed
+  test or a hole-closing change says why real use cannot reach its target.
 - **Legality**: constraints allow exactly the legal space of the spec; no
   legal value is unreachable; one named constraint per spec rule; SYS
   assumptions present as constraints; violations only behind their knobs,

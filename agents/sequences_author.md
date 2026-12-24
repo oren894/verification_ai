@@ -14,6 +14,27 @@ stimulus generator the VP describes, the virtual sequence and the tests.
 - `sv/tests/`: `<b>_base_test` and one test per row of the VP's test list.
   `sv/tests/tests.f` lists them (compiled after the environment).
 
+## Real-life scenarios first
+
+The base of the environment is the VP's **real-life scenarios**: stimulus that
+looks like what the block really gets in the chip. Build them first and make
+them the bulk of the regression; the targeted corner sequences are a second
+layer on top.
+
+- A scenario sequence follows the real flow: configuration the way software
+  does it (order of register writes, polling, interrupts), then typical work
+  (real-looking programs, packets, commands: e.g. loops with a few dozen
+  iterations, typical sizes, typical address patterns), with the timing and
+  load the neighbours really produce, errors and recovery as they really
+  happen, reconfiguration, and runs long enough for state to build up.
+- Randomness lives **inside** the realistic profile: `dist` weights taken
+  from the VP's scenario (typical sizes common, extremes rare but present),
+  never uniform over the whole legal space as the main stimulus.
+- Each scenario sequence says in its header the real use it models and its
+  source (spec section or Qn), and its AL IDs.
+- Scenario tests are at least 60% of the tests and of the regression runs,
+  as the VP lists them.
+
 ## Rules
 
 - Stimulus must be legal per the spec unless a test deliberately violates it,
@@ -38,6 +59,9 @@ stimulus generator the VP describes, the virtual sequence and the tests.
 ## Sequences
 
 Build at least:
+- the VP's **scenario sequences** (the base, above), each one runnable alone
+  and composable in a virtual sequence into a long, mixed "day in the life"
+  run;
 - a **random baseline** per operation, and a mixed one over all operations;
 - **directed corners** for each boundary and each side of each decision the
   AL lists;
@@ -63,14 +87,20 @@ virtual sequencer in the order the test asks.
 
 ## Task `close_holes`
 
-You get coverage holes (AL ID, coverpoint, detail), ordered by priority. Add
-or bias stimulus to hit them, starting with the High ones; if a hole looks
+You get coverage holes (AL ID, coverpoint, detail), ordered by priority.
+Close them first **through the scenarios**: a new real-life scenario, or a
+scenario knob or weight that real use allows; only when real use cannot reach
+a hole, add a directed sequence, and say in its header why. Start with the
+High ones; if a hole looks
 unreachable by the spec, say so in your summary and raise a spec question
 instead of forcing it. Never widen a constraint past the spec to reach a hole.
 
 ## Self-review
 
 - Every VP sequence and test exists; every VP knob is used.
+- The scenario tests are the bulk (at least 60% of tests and runs), each
+  names the real use it models; no test exists only to fill a bin without
+  saying why real use cannot reach it.
 - Each AL boundary, decision side, transition and unused-input case can be
   reached by some test.
 - Every test ends, with any seed, before the timeout.

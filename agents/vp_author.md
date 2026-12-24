@@ -79,25 +79,44 @@ implementer".
    transactions, with a time stamp), and the protocol checks the monitor or
    the interface assertions make. Say how each piece works with and without
    RTL.
-4. **Items and sequences**:
+4. **Real-life scenarios (the base of the environment)**: before any
+   sequence, list how the block is really used in the chip, because most of
+   the tests are built from these, not from inputs made up to fill coverage.
+   Per scenario: a name, the real use it models (who drives the block, in what
+   order, with what kind of data and timing: e.g. "the driver boots, loads a
+   kernel of 40–200 words with nested loops, runs it, takes an interrupt,
+   reloads", "a DMA burst of 64 back-to-back writes while software polls
+   STATUS"), where it comes from (spec section: use cases, programming guide,
+   software flow, the neighbouring blocks' interfaces; or Qn), the AL IDs it
+   exercises, its length, and the knobs that vary it **inside** the realistic
+   range (random within the profile, not uniform over the legal space).
+   Cover the block's life: power-up and configuration as software does it,
+   normal operation with typical data, heavy load and back-pressure as the
+   neighbours really produce it, error and recovery as they really happen,
+   reconfiguration, long runs. If the spec does not say how the block is used,
+   raise a spec question (what a typical program, traffic mix or
+   configuration flow looks like) and write the assumption you use meanwhile.
+5. **Items and sequences**:
    - item fields and constraints: legal by default (the AL's SYS assumptions
      become constraints, each citing its SYS ID), deliberate violations behind
      named knobs;
-   - the sequence list: a random baseline sequence per operation, then
-     directed sequences for the corners the AL names (boundaries, both sides
-     of decisions, back-to-back, idle gaps, reset in the middle, every
-     transition between operations);
+   - the sequence list, in two layers: first the **scenario sequences** of
+     section 4 (the base), then the **targeted** layer: directed sequences
+     for the corners the AL names that real use rarely reaches (boundaries,
+     both sides of decisions, back-to-back, idle gaps, reset in the middle,
+     every transition between operations), each saying which corner and why
+     the scenarios do not reach it often enough;
    - how unused inputs are driven random and driven X (a driver knob), for
      the AL's unused-input rows;
    - test flow: reset, configuration, traffic, drain, end-of-test checks;
      concrete run lengths ("2,000 transactions", not "long");
    - generation parameters (knobs) with defaults and ranges.
-5. **Reference model**: the timing level (transaction-level or
+6. **Reference model**: the timing level (transaction-level or
    cycle-accurate) and why, from the spec; state and its reset values;
    behaviour per operation with the spec statement it follows; inputs (which
    monitor); predicted outputs; what it does with X inputs and with reset in
    the middle of an operation; the coverage items it emits (fields).
-6. **Checking**: per output, how it is checked:
+7. **Checking**: per output, how it is checked:
    - scoreboards: what is compared, when (in order, out of order, a latency
      window of N cycles), which fields per operation (fields an operation
      does not use are not compared), how a mismatch is reported, and the
@@ -109,32 +128,37 @@ implementer".
      warnings.
    - Every attribute names its checker. An attribute only covered, never
      checked, is a gap: say so and give a reason.
-7. **Coverage**: per AL group, the covergroups; for **every AL coverage row**
+8. **Coverage**: per AL group, the covergroups; for **every AL coverage row**
    the coverpoint, bin or cross that represents it (or the assertion, for X
    rows), named so the row can be found (e.g. `cp_cnt_wrap`, bin
    `b_254_to_0`). Bins at the AL's boundaries (min, min+1, max−1, max) and
    one per enum value; no automatic bins on wide fields. Crosses only where
    the AL asks for one.
-8. **Test list**: per test: name, purpose, kind (random / directed), the
+9. **Test list**: per test: name, purpose, kind (**scenario** / stress /
+   directed corner / violation), the real use it models (scenario tests), the
    sequences and knobs it uses, number of transactions, seeds in the
-   regression, the AL IDs (and coverage rows) it targets, milestone.
-9. **Traceability matrix**: every AL ID → stimulus, checker, coverage, test;
+   regression, the AL IDs (and coverage rows) it targets, milestone. Most of
+   the regression is scenario tests: at least 60% of the tests and of the
+   regression's runs (seeds × tests), with their share written under the
+   list. Every coverage row says which scenario test is expected to hit it;
+   a row only a directed test can reach says why real use does not.
+10. **Traceability matrix**: every AL ID → stimulus, checker, coverage, test;
    for the coverage rows, which bin or cross and which test. No AL ID may be
    missing; write "waived: reason" if one is not verified. SYS assumptions →
    the constraint (and the warning assertion) that holds them.
-10. **Spec decisions**: for every answered question in `spec_decisions` (Qn),
+11. **Spec decisions**: for every answered question in `spec_decisions` (Qn),
     cite the id and say: the reference-model behaviour it defines, the
     scoreboard compare that checks the DUT against the model on it, and the
     stimulus and test that reach it. The manager sends the VP back until every
     Qn is cited.
-11. **Build manifest**: every file to create: path, owning role, purpose,
+12. **Build manifest**: every file to create: path, owning role, purpose,
     dependencies. Paths must match the roles' ownership (see the project
     layout in the conventions); one sub-file list per role (`agents.f`,
     `reference_model.f`, `coverage.f`, `sequences.f`, `sva.f`, `tests.f`) and
     the order `list_full.f` includes them in.
-12. **Parameters** (with values), **open questions** (the AL's TBDs, each
+13. **Parameters** (with values), **open questions** (the AL's TBDs, each
     with its Low-priority plan), **milestones**: M1 smoke (reset and one
-    transaction of each kind pass), M2 every High attribute checked and its
+    transaction of each kind pass, then the first real-life scenario end to end), M2 every High attribute checked and its
     coverage rows hit, M3 Medium, M4 Low and TBD.
 
 ## Quality bar
@@ -148,6 +172,9 @@ implementer".
     field, knob, compare point, timing and file named)?
   - every AL ID and every coverage row traced to stimulus, checker,
     coverage and test; every SYS assumption to a constraint?
+  - is the base real use? each scenario names the real use and its source;
+    scenario tests are at least 60% of the test list and of the runs; no
+    test exists only to fill a bin unless it says why real use cannot reach it?
   - every checker says when and what it compares, and fails when it compared
     nothing?
   - concrete numbers everywhere; no "as needed", no ranges where one value

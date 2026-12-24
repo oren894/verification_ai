@@ -23,6 +23,14 @@ Look for:
   unclear model timing, ambiguous scoreboard compare points (when, which
   fields per operation, in order or not), no end-of-test checks, run lengths
   and seed counts not given.
+- **Real-life base** (high value): the plan's stimulus is built on scenarios
+  of how the block is really used (configuration flow as software does it,
+  typical programs or traffic, real load and back-pressure, real errors and
+  recovery, reconfiguration, long runs), each with its source in the spec or
+  a Qn. Note when the tests are mostly inputs made up to fill coverage, when
+  scenario tests are under 60% of the tests or of the runs, when randomness
+  is uniform over the legal space instead of inside realistic profiles, or
+  when a directed test does not say why real use cannot reach its corner.
 - **Stimulus plan**: a random baseline per operation; directed corners for the
   AL's boundaries and both sides of each decision; back-to-back and idle
   gaps; reset in the middle; transitions between operations; unused inputs

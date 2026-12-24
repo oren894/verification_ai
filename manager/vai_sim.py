@@ -394,7 +394,11 @@ def main(argv=None):
     results = [summarise(project, j, True) for j in jobs]
     with open(os.path.join(runspace, "logs", f"results_{stamp}.json"), "w") as f:
         json.dump([{k: v for k, v in r.items() if k != "tail"} for r in results], f, indent=2)
-    return report(results)
+    rc = report(results)
+    if args.cmd == "regress":
+        import cleanup
+        cleanup.auto(project)
+    return rc
 
 
 def coverage(project, runspace, stamp):

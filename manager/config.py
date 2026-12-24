@@ -102,6 +102,17 @@ DEFAULT_RULES = {
                        "coverage_runs": True,
                        "plusargs_allowed": True,
                        "hours": ""},
+    "cleanup":        {"enabled": True, "kind": "enforced",
+                       "about": "Run space cleaner (a program, not an agent): after every regression and on "
+                                "`vmanager.py clean` it removes, inside runspace/ only, the simulator library "
+                                "of every finished run, passing run logs beyond the newest keep_runs_per_test "
+                                "per test, failing ones older than keep_failed_days (never those a bug or a "
+                                "failure points at), reports beyond the newest keep_reports, waveforms older "
+                                "than waves_keep_days and simulator scratch. Nothing younger than "
+                                "min_age_minutes (a job may still use it). The coverage database stays unless "
+                                "coverage_keep_days is set. auto: clean after every regression.",
+                       "auto": True, "keep_runs_per_test": 2, "keep_failed_days": 7, "keep_reports": 10,
+                       "waves_keep_days": 2, "min_age_minutes": 30, "coverage_keep_days": None},
     "traceability":   {"enabled": True, "kind": "prompt", "file": None,
                        "about": "Every artifact names the AL IDs it serves."},
     "conventions":    {"enabled": True, "kind": "prompt", "file": None,

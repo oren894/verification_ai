@@ -173,6 +173,28 @@ assumptions. AL IDs and question numbers are marked; hovering a Qn shows the
 question and its answer. Contents follow the scroll; "Print / PDF" gives a
 printable document with the cover on its own page; "Download .md" the source.
 
+### Run space cleaner
+
+`vmanager.py clean [--dry-run]`, and automatically after every regression (the
+`cleanup` rule). A program, not an agent: inside `runspace/` only, it removes
+the simulator library of every finished run (the bulk of the space), passing
+logs beyond the newest 2 per test, failing logs older than 7 days, old reports,
+waveforms older than 2 days and simulator scratch. It never removes a log a bug
+or a failure points at, anything younger than 30 minutes, the newest build,
+the run-job files or the coverage database (unless `coverage_keep_days` is
+set), and never follows links. The Agent runs page shows the run space's
+size with a "Clean now" button.
+
+### Real-life scenarios first
+
+The VP lists how the block is really used (configuration as software does it,
+typical programs or traffic, real load, errors and recovery, long runs), and
+that is the base of the stimulus: at least 60% of the tests and runs are
+scenario tests; directed corner tests are a second layer and must say why
+real use does not reach their corner; coverage holes are closed through the
+scenarios first. vp_author, vp_reviewer, sequences_author and
+sequences_reviewer carry this.
+
 ### A site for everyone
 
 The dashboard is written for people who are not verification engineers too:
