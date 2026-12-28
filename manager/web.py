@@ -210,7 +210,7 @@ NAV = [
                    ("/doc?name=vp", "Verification plan"),
                    ("/doc?name=spec_decisions_trace", "Decisions in the AL"),
                    ("/doc?name=decisions", "Decisions")]),
-    ("Review", [("/reviews", "Reviews"), ("/bugs", "RTL bugs"), ("/supervision", "Supervisor")]),
+    ("Review", [("/reviews", "Reviews"), ("/bugs", "Bugs & spec decisions"), ("/supervision", "Supervisor")]),
     ("Setup", [("/rules", "Rules"), ("/runs", "Agent runs")]),
 ]
 LIVE_NAV = tuple(item for _g, items in NAV for item in items)  # kept for callers
@@ -726,22 +726,38 @@ def bug_card(b, compact=False, static=False):
             f"<dl class='kv'>{kv}</dl>{detail}{actions}</div>")
 
 
+def _waiting_card(q):
+    """A question that waits for you, on the read-only page."""
+    c = q.get("clear") or {}
+    return (f"<div class='card qa wait' dir='auto'><div class='card-h'><div><span class='id'>{q['id']}</span> "
+            f"<b>{_inline(c.get('title') or '')}</b></div>{chip('waits for you', 'red')}</div>"
+            f"<h3 class='qq'>{_inline(c.get('plain_question') or q['question'])}</h3>"
+            f"<p class='muted small'>Answer it on the dashboard (<code>vmanager.py web</code>) or "
+            f"<code>vmanager.py answer {q['id']} …</code></p></div>")
+
+
 def bugs_page(state, project=None, static=False):
+    import triageview
     bugs = state.d.get("bugs", [])
-    body = header("RTL bugs", "Failures the failure analyst traced to the design, each challenged by a "
-                  "skeptic before it reached you. Confirm to send to the designer; tests failing on a "
-                  "known bug do not stop the run.", "Review")
-    if not bugs:
-        return page("RTL bugs", body + empty("No RTL bugs", "Failing tests are analysed first; only claims "
-                                             "that survive the reviewer appear here."),
-                    active="/bugs", project=project, state=state)
-    order = {"suspected": 0, "confirmed": 1, "retest": 2, "closed": 3, "rejected": 4}
-    counts = {k: sum(1 for b in bugs if b["status"] == k) for k in order}
-    stats = "".join(f"<div class='stat'><div class='k'>{k}</div><div class='v'>{counts[k]}</div></div>"
-                    for k in ("suspected", "confirmed", "retest", "closed"))
-    body += f"<div class='stats'>{stats}</div>"
-    body += "".join(bug_card(b, static=static) for b in sorted(bugs, key=lambda b: (order.get(b["status"], 9), b["id"])))
-    return page("RTL bugs", body, active="/bugs", project=project, state=state)
+    current, earlier = triageview.groups(project, state) if project is not None else ([], [])
+    body = header("Bugs & spec decisions", "Why tests fail: bugs in the design, places where the spec must be "
+                  "decided first, and what is still being looked at. Every RTL bug was challenged by a skeptic "
+                  "before it reached you; tests failing on a known bug do not stop the run.", "Review")
+    cards = {"waiting": _waiting_card if static else question_card,
+             "team": lambda q: _team_answer_card(q, static), "decided": _answered_card}
+    decide = triageview.decisions_section(state, current + earlier, cards)
+    if bugs:
+        order = {"suspected": 0, "confirmed": 1, "retest": 2, "closed": 3, "rejected": 4}
+        counts = {k: sum(1 for b in bugs if b["status"] == k) for k in order}
+        stats = "".join(f"<div class='stat'><div class='k'>{k}</div><div class='v'>{counts[k]}</div></div>"
+                        for k in ("suspected", "confirmed", "retest", "closed"))
+        body += f"<div class='stats'>{stats}</div>"
+    body += triageview.groups_section(current, earlier, BUG_TEXT) + decide
+    body += f"<h2 class='sec'>RTL bugs <span class='count'>{len(bugs)}</span></h2>"
+    body += "".join(bug_card(b, static=static)
+                    for b in sorted(bugs, key=lambda b: (order.get(b["status"], 9), b["id"]))) if bugs else empty(
+        "No RTL bugs", "Failing tests are analysed first; only claims that survive the reviewer appear here.")
+    return page("Bugs & spec decisions", body, active="/bugs", project=project, state=state)
 
 
 def _explained(c):
@@ -980,11 +996,7 @@ def questions_page(project, state, static=False):
                 f"<p class='muted' style='margin:-6px 0 12px'>{sub}</p>"
                 + ("".join(cards) if cards else empty(none, "")))
     if static:
-        wait_cards = [f"<div class='card qa wait' dir='auto'><div class='card-h'><div><span class='id'>{q['id']}</span> "
-                      f"<b>{_inline((q.get('clear') or {}).get('title') or '')}</b></div>{chip('waits for you', 'red')}</div>"
-                      f"<h3 class='qq'>{_inline((q.get('clear') or {}).get('plain_question') or q['question'])}</h3>"
-                      f"<p class='muted small'>Answer it on the dashboard (<code>vmanager.py web</code>) or "
-                      f"<code>vmanager.py answer {q['id']} …</code></p></div>" for q in wait]
+        wait_cards = [_waiting_card(q) for q in wait]
     else:
         wait_cards = [question_card(q) for q in wait]
     body = (header("Questions", "What the spec left unclear, in plain words, and the answers.", "Overview")
@@ -1298,7 +1310,7 @@ def write_static(project, state):
         ("trace", "Decisions in the AL", _main(doc_page(project, "spec_decisions_trace"))),
         ("decisions", "Decisions", _main(doc_page(project, "decisions"))),
         ("reviews", "Reviews", _main(reviews_page(state, project))),
-        ("bugs", "RTL bugs", _main(bugs_page(state, project, static=True))),
+        ("bugs", "Bugs & spec decisions", _main(bugs_page(state, project, static=True))),
         ("supervision", "Supervisor", _main(supervision_page(state, project))),
         ("runs", "Agent runs", _main(runs_page(project, state))),
     ]

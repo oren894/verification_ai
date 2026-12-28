@@ -64,7 +64,7 @@ NAV_HINT = {
     "/doc?name=spec_decisions_trace": "Where each answer is used in the AL",
     "/doc?name=decisions": "Your decisions so far",
     "/reviews": "Reviewers' notes and how they were handled",
-    "/bugs": "Suspected bugs in the design",
+    "/bugs": "Why tests fail: design bugs, and what the spec must decide",
     "/supervision": "The supervisor's checks on the team",
     "/rules": "How the team is allowed to work",
     "/runs": "Every agent run, time and cost",

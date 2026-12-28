@@ -178,6 +178,7 @@ TRIAGE = _obj(dict({
         "repro": STR,
         "owner_role": STR,
         "next_step": STR,
+        "spec_question": STR,
     })),
 }, **COMMON))
 

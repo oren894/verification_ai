@@ -306,7 +306,12 @@ you with both positions.
 - Later runs that fail the same way (numbers and times aside) are added to
   the bug without a new analysis. When every failure left is a known bug, the
   debug stage ends and the run goes on.
-- You decide on the dashboard's **RTL bugs** page or in the CLI:
+- The dashboard's **Bugs & spec decisions** page lists every failure group of
+  the last debug run with its verdict and what it waits for, then the spec
+  questions that must be answered before a failure can be called an RTL bug
+  (answer them there), then the bugs. It is read from the run logs
+  (`manager/triageview.py`).
+- You decide on that page or in the CLI:
 
   ```bash
   python3 manager/vmanager.py bug                      # list

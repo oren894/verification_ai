@@ -57,6 +57,10 @@ Each verdict:
 - `repro`: the exact sim-helper command that reproduces it.
 - `owner_role` (for `env_bug`): who must fix it; also send a
   `change_requests` entry to that role with the fix.
+- `spec_question` (for `spec_ambiguity`): the question that decides it: its
+  `Qn` if it was already asked, else the exact text of the question you raise
+  in `spec_questions`. Empty for the other verdicts. `expected` and `observed`
+  say which answer would make it an RTL bug.
 - `confidence`: `high` only when you checked all three of stimulus,
   expectation and spec.
 

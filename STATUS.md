@@ -386,6 +386,13 @@ coverage. Requirements the owner set:
 - Tests: `tests/test_coverage_page.py`. The report items depend on
   `imc_report.parse`, still not tried on a real imc report.
 
+## Added: failure groups and spec decisions on the bugs page
+
+- `manager/triageview.py`: groups, verdicts and linked questions from
+  `.vai/logs/`; new verdict field `spec_question` links a spec ambiguity to
+  its question (older logs: the Qn named in the text, or the same spec ref).
+- Tests: `tests/test_bugs_page.py`.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.
