@@ -393,6 +393,15 @@ coverage. Requirements the owner set:
   its question (older logs: the Qn named in the text, or the same spec ref).
 - Tests: `tests/test_bugs_page.py`.
 
+## Changed: Coverage and AL pages read the newest report
+
+- `covview.live`: percentage, status per rule and missing bins from the newest
+  genuine report, without waiting for closure; bins are placed through the
+  sources because the real report (Xcelium 25.09) lists them flat.
+- AL page: live Implemented / Checked. The AL file itself still changes only
+  at the end of closure (al_author). Static page refreshed after `vai_sim.py coverage`
+  and on `submit`.
+
 ## Fixed: coverage merging on the ENICS site
 
 - `imc` not in PATH: tools take a full path in `eda`; qrun gets the bare name.

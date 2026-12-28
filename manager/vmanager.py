@@ -415,6 +415,7 @@ def submit(project, wait=True, mem=None, qsub="qsub"):
     if r.returncode != 0 or not m:
         return 1, f"qsub failed (rc {r.returncode}): {(r.stderr or r.stdout).strip()[:500]}"
     runlock.write_queued(project, m.group(1), "wait" if wait else "run")
+    State(project).write_pages()      # the AL and Coverage pages start the run up to date
     _log_runner(project, f"[continue] submitted job {m.group(1)}: {' '.join(cmd)} (in {project.root})")
     return 0, m.group(1)
 

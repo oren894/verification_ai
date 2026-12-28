@@ -129,6 +129,7 @@ class CoverageRunTests(Base):
     def test_coverage_makes_a_report_the_manager_can_read(self):
         self.cov_run("t_a_1")
         self.assertEqual(self.coverage(), 0)
+        self.assertIn("99.61%", self.read(self.proj, "vai_dashboard.html"))     # refreshed at once
         path, call = imc_report.latest_report(self.project)
         entry = imc_report.parse(self.read(path))[0]
         self.assertEqual((entry["name"], entry["percent"], entry["covered"], entry["total"]),

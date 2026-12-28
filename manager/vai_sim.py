@@ -618,6 +618,23 @@ def _main_journaled(argv=None):
         raise
     finally:
         journal(argv, rc, started)
+        refresh_pages(argv)
+
+
+def refresh_pages(argv):
+    """After `coverage`, the static dashboard shows the new numbers at once. While an agent runs, the
+    manager rewrites the pages itself when that run ends."""
+    args = list(argv if argv is not None else sys.argv[1:])
+    if "coverage" not in args:
+        return
+    try:
+        from state import State
+        project = Project(args[args.index("--project") + 1] if "--project" in args else ".")
+        state = State(project)
+        if not state.d.get("active"):
+            state.write_pages()
+    except (Exception, SystemExit) as e:   # a page must never fail the coverage step
+        print(f"(dashboard not updated: {e})")
 
 
 if __name__ == "__main__":

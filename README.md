@@ -415,11 +415,15 @@ escalates if it still differs after a second try.
 ### Coverage page
 
 The dashboard's **Coverage** page (`/coverage`, also in the static dashboard)
-shows the functional coverage against the goal, the share of rules fully
-covered (overall and per group), and what is not covered: every rule that never
+shows the functional coverage against the goal, the rules fully covered
+(overall and per group), and what is not covered: every rule that never
 happened, is not measured, is missing from the report or is only partly
-covered, most important first, with the reason and its planned cases. Under it,
-the items below 100% in the newest genuine imc report. Page:
+covered, most important first, each with the exact cases (bins) that are
+missing and their comment from the code. It reads the newest genuine imc
+report, and so do the Implemented / Checked columns of the attribute list page
+(with the missing cases per rule and "show only the ones not fully covered").
+The static dashboard is rewritten after each `coverage` call and on `submit`.
+The Coverage page is right as soon as `vai_sim.py coverage` made one. Page:
 `manager/covview.py`.
 
 ### Merging coverage (`vai_sim.py coverage`)

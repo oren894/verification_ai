@@ -514,15 +514,12 @@ def progress_page(project, state, static=False, acted=False):
     stages = [state.d["stages"].get(s, {"status": "pending"}) for s in pipeline.STAGE_IDS]
     done = sum(1 for s in stages if s["status"] == "done")
     waits, open_q = _waiting_count(project, state)
-    closure = state.d["stages"].get("closure", {})
     goal = project.rule("loops").get("coverage_goal_percent", 100)
     import covview
     cov_bad = covview.problem(project, state)
-    cov = closure.get("coverage")
-    if cov is None:
-        cov = (state.d.get("coverage_check") or {}).get("percent")
+    cov = covview.percent(project, state)
     cov_card = (f"<div class='stat'><div class='k'>Functional coverage</div>"
-                + (f"<div class='v'>{cov}%<small> / {goal}%</small></div>"
+                + (f"<div class='v'>{covview.pct(cov)}<small> / {goal}%</small></div>"
                    f"<div class='bar'><b style='width:{min(100, cov)}%'></b><em style='left:{min(100, goal)}%'></em></div>"
                    if cov is not None else "<div class='v'>—</div><div class='s'>no coverage run yet</div>")
                 + ("<div class='s'><b style='color:#b91c1c'>The last coverage step failed</b></div>" if cov_bad else "")
@@ -1053,7 +1050,7 @@ DOCS = {"spec": ("Verification spec", "Our closed spec: source documents + your 
 def _doc_rich(project, name, title, active, path, text, content, toc):
     """VP / AL / spec: summary, section cards, chips, question hovers, scrollspy, print."""
     import docview
-    qinfo, gate = {}, ""
+    qinfo, gate, rules, banner = {}, "", {}, ""
     try:
         st = State(project)
         gate = st.d.get("gates", {}).get(name, "")
@@ -1063,11 +1060,15 @@ def _doc_rich(project, name, title, active, path, text, content, toc):
                    f"{q['answer'] if q.get('answer') is not None else 'not answered yet'}"
                    + (" (decided by the team, not yet confirmed by you)" if q.get("self_answered") else ""))
             qinfo[q["id"]] = {"tip": tip, "self": bool(q.get("self_answered"))}
+        if name == "al":
+            import covview
+            rules = covview.rule_status(project, st)
+            banner = covview.al_banner(project, st, rules)
     except Exception:
         pass
     body_html = docview.sectioned(docview.decorate(content, qinfo))
     if name == "al":
-        body_html = docview.al_table(body_html)
+        body_html = docview.al_table(body_html, rules)
     rows = content.count("<tr>")
     sel = ".sheet .alx tbody.att" if name == "al" else ".sheet tbody tr"
     ph = "Search the rules… (an ID like CNT-01, or any word)" if name == "al" else "Filter table rows… (ID, test, word)"
@@ -1080,11 +1081,11 @@ def _doc_rich(project, name, title, active, path, text, content, toc):
         filt = filt.replace("<div class='dfilter'>", "<div class='dfilter alf'>", 1)
     toc_html = "".join(f"<a class='l{lvl}' href='#{slug}'>{_inline(t)}</a>" for lvl, t, slug in toc if lvl in (2, 3))
     rel = os.path.relpath(path, project.root)
-    sheet = (f"<div class='sheet{' al' if name == 'al' else ''}'>" + docview.hero(title, name, text, rel, gate, project, os.path.getmtime(path))
+    sheet = (f"<div class='sheet{' al' if name == 'al' else ''}'>" + docview.hero(title, name, text, rel, gate, project, os.path.getmtime(path), rules)
              + body_html + "</div>")
     body = (f"<style>{docview.CSS}</style>"
             + (f"<div class='doc2'><aside class='toc'><b>Contents</b>{toc_html}</aside><div>{filt}{sheet}</div></div>"
-               if toc_html and name != "al" else f"{filt}{sheet}")
+               if toc_html and name != "al" else f"{banner}{filt}{sheet}")
             + f"<script>{docview.JS}</script>")
     return page(title, body, active=active, project=project)
 
@@ -1304,11 +1305,11 @@ def write_static(project, state):
         return
     sections = [
         ("progress", "Progress", _main(progress_page(project, state, static=True))),
-        ("coverage", "Coverage", _main(coverage_page(project, state))),
+        ("coverage", "Coverage", _main(coverage_page(project, state)).replace("/doc?name=al#al-", "#al-")),
         ("agents", "Agents", header("Agents", "Who works now and what they say to each other.", "Overview")
          + _agents_section(project, state)),
         ("spec", "Verification spec", _main(doc_page(project, "spec"))),
-        ("al", "Attribute list", _main(doc_page(project, "al"))),
+        ("al", "Attribute list", _main(doc_page(project, "al")).replace("href='/coverage'", "href='#coverage'")),
         ("vp", "Verification plan", _main(doc_page(project, "vp"))),
         ("questions", "Questions", _main(questions_page(project, state, static=True))),
         ("help", "Help & words", _main(help_page(project, state))),

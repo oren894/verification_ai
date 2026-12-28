@@ -68,34 +68,71 @@ class CoveragePageTests(unittest.TestCase):
     def test_percentages_and_what_is_not_covered(self):
         self.covered()
         page = web.coverage_page(self.project, self.state)
-        self.assertIn("50%<small> / 100% goal", page)
-        self.assertIn("25%<small> 1 of 4", page)
-        not_covered = page.split(">Not covered <", 1)[1].split("Fully covered rules", 1)[0]
-        order = [not_covered.index(x) for x in ("Never happened", "CNT-03", "Not measured", "CNT-04",
-                                                "Partly covered", "CNT-02")]
+        self.assertIn("<div class='big'>50%", page)
+        self.assertIn("<div class='big s'>1<small>of 4", page)
+        left = page.split("id='missing'", 1)[1].split("Fully covered rules", 1)[0]
+        order = [left.index(x) for x in ("Never happened", "CNT-03", "Not measured", "CNT-04",
+                                         "Partly covered", "CNT-02")]
         self.assertEqual(order, sorted(order))
-        self.assertNotIn("CNT-01", not_covered)
-        self.assertIn("no reset while counting", not_covered)
-        self.assertIn("wrap &lt;twice&gt;", not_covered)
-        items = page.split("Coverage items below 100%", 1)[1]
-        self.assertIn("cnt_cg › rst_cp", items)
-        self.assertIn("1 of 2", items)
-        self.assertNotIn("up_cp", items)
+        self.assertNotIn("CNT-01", left)
+        self.assertIn("wrap &lt;twice&gt;", left)
+
+    # Real layout (Xcelium 25.09): groups, coverpoints and bins on lines of one level.
+    FLAT_SV = ("covergroup cg_cnt;\n  cp_cnt_01 : coverpoint item.up { // AL: CNT-01\n    bins b_only_b = {1};\n  }\n"
+               "  cp_cnt_02 : coverpoint item.wrap { // AL: CNT-02\n    bins b_one = {1};\n"
+               "    bins b_second_aw_waits = {2}; // two writes <back to back>\n    bins b_only_b = {3};\n  }\n"
+               "  cp_free : coverpoint item.x {\n    bins b_free = {1};\n  }\nendgroup\n")
+    FLAT = ("coverage_subscriber 99.61% / 99.74% (3519/3528)\ncg_cnt 60.00% (3/5)\n"
+            "cp_cnt_01 100.00% (1/1)\ncp_cnt_02 33.33% (1/3)\ncp_free 0.00% (0/1)\n"
+            "b_only_b 100.00% (1/1)\nb_one 100.00% (1/1)\nb_second_aw_waits 0.00% (0/1)\nb_only_b 0.00% (0/1)\n"
+            "b_free 0.00% (0/1)\n")
+
+    def flat(self):
+        self.write(self.project.al_file(), AL)
+        self.write(self.project.path("sv", "components", "coverage", "cnt_cov.sv"), self.FLAT_SV)
+        self.report = self.write(self.project.path("runspace", "logs", "coverage_detail_1.txt"), self.FLAT)
+        self.write(self.project.path(".vai", "sim_calls.jsonl"), json.dumps(
+            {"cmd": "coverage", "rc": 0, "start": 1, "reports": {
+                "detail": {"path": self.report, "sha256": imc_report.sha256(self.report)}}}) + "\n")
+
+    def test_a_flat_report_is_enough_without_a_closure_run(self):
+        self.flat()
+        page = web.coverage_page(self.project, self.state)
+        self.assertIn("<div class='big'>99.61%", page)
+        self.assertIn("3,519 of 3,528 planned cases", page)
+        self.assertIn("99.61%", web.progress_page(self.project, self.state))
+        row = page.split(">CNT-02</a>", 1)[1].split("class='cv-row'", 1)[0]
+        self.assertIn("Second aw waits <code>b_second_aw_waits</code>"
+                      "<span>two writes &lt;back to back&gt;</span>", row)
+        self.assertIn("b_only_b", row)                       # not on CNT-01, which is at 100%
+        self.assertIn("1 of 3 cases", row)
+        self.assertEqual(page.count("b_second_aw_waits"), 1)  # each missing case once
+        self.assertIn("b_free", page.split("Missing cases with no rule", 1)[1])
+        self.assertNotIn("cg_cnt 60", page)
+
+    def test_the_attribute_list_shows_the_newest_report(self):
+        self.write(self.project.al_file(), AL)
+        before = web.doc_page(self.project, "al")
+        self.assertIn("✗ Not yet", before)                    # the file's own column until there is a report
+        self.assertNotIn("class='alcov'", before)
+        self.flat()
+        page = web.doc_page(self.project, "al")
+        self.assertIn("99.61%", page.split("class='alcov'", 1)[1])
+        self.assertIn("Show only the 3 not fully covered", page)
+        row = page.split("id='al-CNT-02'", 1)[1].split("</tbody>", 1)[0]
+        self.assertIn("<span class='tag part'>33.33%</span>", row)
+        self.assertIn("<li>Second aw waits</li>", row)
+        self.assertIn("✓ Covered", page.split("id='al-CNT-01'", 1)[1].split("</tbody>", 1)[0])
+        self.assertIn("Not measured", page.split("id='al-CNT-04'", 1)[1].split("</tbody>", 1)[0])
+        self.assertIn("href='/doc?name=al#al-CNT-02'", web.coverage_page(self.project, self.state))
 
     def test_a_changed_report_is_not_used(self):
-        self.covered()
+        self.flat()
         with open(self.report, "a") as f:
-            f.write("  fake_cp  10.00% (1/10)\n")
+            f.write("b_fake 0.00% (0/1)\n")
         page = web.coverage_page(self.project, self.state)
-        self.assertNotIn("fake_cp", page)
-        self.assertIn("changed after vai_sim wrote it", page)
-
-    def test_hole_on_a_covered_rule_is_still_shown(self):
-        self.covered()
-        self.state.stage("closure")["holes"].append(
-            {"al_id": "CNT-01", "coverpoint": "up_cp", "detail": "odd one", "owner_role": "coverage_author"})
-        self.assertIn("odd one", web.coverage_page(self.project, self.state)
-                      .split("Other holes from the last run", 1)[1])
+        self.assertNotIn("b_fake", page)
+        self.assertIn("No coverage run yet", page)
 
     def test_static_dashboard_has_it(self):
         self.covered()

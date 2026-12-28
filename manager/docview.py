@@ -97,13 +97,26 @@ CSS = """
 .sheet .alx .tag.v{background:#dcf5e5;color:#13703d;min-width:0}
 .sheet .alx .tag.x{background:#eef1f5;color:#64748b;min-width:0}
 .sheet .alx .tag.w{background:#efe7fd;color:#6d28d9;min-width:0}
+.sheet .alx .tag.part{background:#fef0c7;color:#a15c07;min-width:0}
+.sheet .alx .tag.bad{background:#fde2e1;color:#b42318;min-width:0}
+.sheet .alx td.chk{min-width:120px}.sheet .alx tbody.open td.chk{background:#fffdf5!important}
+.sheet .alx .miss{list-style:none;margin:6px 0 0;padding:0;text-align:left;font-size:13px;line-height:1.4;color:#92400e}
+.sheet .alx .miss li{margin:0 0 3px}
+.sheet .alx tbody.att{scroll-margin-top:110px}.sheet .alx tbody.att:target td{box-shadow:inset 0 2px 0 #60a5fa}
+.only .alx tbody.att:not(.open),.only .alx tbody.band{display:none}
+.alcov{max-width:1320px;display:grid;grid-template-columns:auto minmax(120px,1fr) auto;gap:8px 20px;align-items:center;
+  background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 20px;margin:0 0 12px}
+.alcov b.p{font-size:26px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.alcov .bar{margin:0}
+.alcov .t{grid-column:1/-1;color:#56657a;font-size:14.5px}
+.alcov label{display:flex;gap:8px;align-items:center;cursor:pointer}
+@media (max-width:700px){.alcov{grid-template-columns:1fr}}
 .sheet table.alx tbody.att:hover tr td{background:#f8fafd}
 .sheet.al{max-width:1320px;padding:40px 32px 48px}
 .dfilter.alf{max-width:1320px;background:var(--bg);margin-bottom:0;padding:8px 0 10px}
 .sheet .alx .idp,.sheet .alx .id{background:none;border:0;padding:0;font:inherit;color:inherit}
 .asm{font-weight:700;color:#9a6700}
 @media (max-width:1100px){.doc2{grid-template-columns:1fr}.doc2 .toc{position:static}.sheet{padding:28px 22px}}
-@media print{.side,.toc,.dfilter,.cover .acts,.copy,.top{display:none!important}.doc2{display:block}
+@media print{.side,.toc,.dfilter,.cover .acts,.copy,.top{display:none!important}.alcov{display:none}.doc2{display:block}
   .main{padding:0!important}.sheet{border:0;box-shadow:none;padding:0;max-width:none}
   .cover{min-height:85vh;display:flex;flex-direction:column;justify-content:center;border:0;break-after:page}
   .sheet .prose h3{break-after:avoid;print-color-adjust:exact;-webkit-print-color-adjust:exact}
@@ -156,7 +169,7 @@ def _find(secs, *words):
     return ""
 
 
-def summary(name, md):
+def summary(name, md, live=None):
     """[(label, value, hint, warn)] for the stats row."""
     secs = _sections_md(md)
     ids = set(AL_ID.findall(md))
@@ -186,6 +199,9 @@ def summary(name, md):
                 high += c[4].lower() == "high"
                 impl += c[6].upper() in ("V", "✓")
                 chk += c[7].upper() in ("V", "✓")
+        if live:
+            impl = sum(1 for s in live.values() if s["implemented"] == "yes")
+            chk = sum(1 for s in live.values() if s["checked"] == "hit")
         return [("Groups", len(secs), "sections of the list (SYS, one per area)", False),
                 ("Rules", attrs, "things the block must do (with a priority)", False),
                 ("Test situations", cases, "coverage cases the tests must create", False),
@@ -266,9 +282,24 @@ def _flag(h):
     return "", None
 
 
-def al_table(content):
+def _live_cell(st):
+    """The Checked cell from the newest coverage report: the percentage and the missing cases."""
+    word, cls = {"hit": ("✓ Covered", "v"), "missed": ("0%", "bad"), "no coverage": ("Not measured", "bad"),
+                 "not in report": ("Not in report", "bad"), "waived": ("Waived", "w")}.get(
+        st["checked"], (st["percent"], "part"))
+    out = f"<span class='tag {cls}'>{html.escape(word)}</span>"
+    names = "".join(f"<li>{html.escape(n)}</li>" for n in st["missing"][:6])
+    if names:
+        more = len(st["missing"]) - 6
+        out += f"<ul class='miss'>{names}{f'<li>and {more} more</li>' if more > 0 else ''}</ul>"
+    return out
+
+
+def al_table(content, live=None):
     """The attribute list as one table, like the team's Excel AL: a light-blue row per group, each rule's
-    ID / attribute / notes / priority / implemented / checked merged down over its coverage cases."""
+    ID / attribute / notes / priority / implemented / checked merged down over its coverage cases. `live`: {AL ID: status} from covview.rule_status, shown in
+    place of the Implemented / Checked letters, which the file gets only at the end of closure."""
+    live = live or {}
     parts = re.split(r"(?=<h3[\s>])", content)
     head, bodies, rest = None, [], []
     pre = parts[0]
@@ -298,6 +329,7 @@ def al_table(content):
             n = len(g)
             span = f" rowspan='{n}'" if n > 1 else ""
             first = g[0]
+            st = live.get(_txt(first[0]))
 
             def cell(h, cls="", rs=""):
                 fcls, word = _flag(h)
@@ -312,9 +344,15 @@ def al_table(content):
                              + cell(first[2], "nt", span) + cell(first[3], "", span) + cell(first[4], "", span))
                 body += cell(r[5])
                 if i == 0:
-                    body += cell(first[6], "", span) + cell(first[7], "", span)
+                    if st:
+                        body += (cell("V" if st["implemented"] == "yes" else "X", "", span)
+                                 + f"<td{span} class='chk'>{_live_cell(st)}</td>")
+                    else:
+                        body += cell(first[6], "", span) + cell(first[7], "", span)
                 body += cell(r[8], "cov") + "</tr>"
-            out += f"<tbody class='att{' sys' if sys_ else ''}'>{body}</tbody>"
+            cls = "att" + (" sys" if sys_ else "") + (" open" if st and st["checked"] not in ("hit", "waived") else "")
+            anchor = f" id='al-{_txt(first[0])}'" if st else ""
+            out += f"<tbody class='{cls}'{anchor}>{body}</tbody>"
         bodies.append(out)
         rest_part = part[t.end():] if t else ""
         if _txt(rest_part):
@@ -326,7 +364,7 @@ def al_table(content):
     return pre + table + "".join(rest)
 
 
-def hero(title, name, md, rel, gate, project=None, mtime=None):
+def hero(title, name, md, rel, gate, project=None, mtime=None, live=None):
     """The cover: centred blue title, subtitle, meta line; then the plan at a glance."""
     import time as _t
     first = re.search(r"^# (.+)$", md, re.M)
@@ -342,7 +380,7 @@ def hero(title, name, md, rel, gate, project=None, mtime=None):
     if mtime:
         meta.append(_t.strftime("%d %B %Y, %H:%M", _t.localtime(mtime)))
     meta.append(rel)
-    stats = summary(name, md)
+    stats = summary(name, md, live)
     glance = ("<div class='twrap glance'><table><thead><tr>"
               + "".join(f"<th title='{html.escape(h, quote=True)}'>{html.escape(k)}</th>" for k, _, h, _ in stats)
               + "</tr></thead><tbody><tr>"

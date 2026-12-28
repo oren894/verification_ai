@@ -203,13 +203,14 @@ def status_for(aid, tags, cov, waived=False):
     return implemented, checked, kinds
 
 
-def collect(project, state):
+def collect(project, state, cov=None):
+    """`cov`: coverage facts to use instead of the ones in the state (same shape as _coverage)."""
     import pipeline  # late: pipeline imports runner, which imports nothing from here
 
     al = parse_al(project.al_file())
     tags = scan_tags(project.root)
     vp = vp_rows(project.vp_file())
-    cov = _coverage(state)
+    cov = cov or _coverage(state)
 
     attributes = []
     for aid, row in al.items():

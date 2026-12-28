@@ -81,6 +81,36 @@ def _scan(project, path, out):
             group, item = None, None
 
 
+BIN_RE = re.compile(r"(?<!\w)(?:wildcard\s+)?bins\s+(\w+)")
+
+
+def source_items(project):
+    """{covergroup: {coverpoint or cross: {bin: its comment}}} from the coverage sources."""
+    out = {}
+    for root in (project.path("sv", "components", "coverage"), project.path("sv", "items", "coverage_item")):
+        for dirpath, _d, files in os.walk(root):
+            for name in sorted(files):
+                if not name.endswith((".sv", ".svh")):
+                    continue
+                with open(os.path.join(dirpath, name), encoding="utf-8", errors="replace") as f:
+                    group = item = None
+                    for line in f:
+                        code, _, note = line.partition("//")
+                        m = CG_RE.match(code)
+                        if m:
+                            group, item = out.setdefault(m.group(1), {}), None
+                        m = ITEM_RE.match(code)
+                        if m and group is not None:
+                            item = group.setdefault(m.group(1), {})
+                        if item is not None:
+                            note = TAG_RE.sub("", note).strip(" \t\r\n-:;,.")
+                            for b in BIN_RE.findall(code):
+                                item[b] = note
+                        if END_RE.match(code):
+                            group = item = None
+    return out
+
+
 # ---------------------------------------------------------------------------
 # The report
 # ---------------------------------------------------------------------------
@@ -131,12 +161,74 @@ def find(entries, group, item):
         return hits[:1]
     qualified, bare = [], []
     for e in entries:
+        if item not in e["name"]:
+            continue
         segs = _segments(e["path"])
         if segs and segs[-1] == item:
             (qualified if group in segs[:-1] else bare).append(e)
     if qualified:
         return qualified
-    return bare if len(bare) == 1 else []
+    same = {(e["percent"], e["covered"], e["total"]) for e in bare}
+    return bare[:1] if len(same) == 1 else []
+
+
+def overall(entries, source):
+    """{"percent", "covered", "total"} of the whole report, or None: its top line, else the
+    covergroups together."""
+    groups = {}
+    for e in entries:
+        name = _segments([e["name"]])[-1:]
+        if name and name[0] in source and e["total"]:
+            groups.setdefault(name[0], e)
+    total = sum(e["total"] for e in groups.values())
+    top = max((e for e in entries if e["total"] and e["percent"] is not None),
+              key=lambda e: e["total"], default=None)
+    if top is not None and top["total"] >= total:
+        return {k: top[k] for k in ("percent", "covered", "total")}
+    if not total:
+        return None
+    return {"percent": sum(e["percent"] for e in groups.values()) / len(groups),
+            "covered": sum(e["covered"] for e in groups.values()), "total": total}
+
+
+def missing_cases(entries, source):
+    """{(covergroup, item): [{"name", "note", "entry"}]}: the bins that are not hit.
+
+    A report may list groups, items and bins without nesting them, so a bin's place comes from
+    the sources; where several items have a bin of that name, from the lines before it."""
+    where, percent = {}, {}
+    for g, items in source.items():
+        for i, bins in items.items():
+            found = find(entries, g, i)
+            percent[(g, i)] = found[0]["percent"] if found else None
+            for b in bins:
+                where.setdefault(b, []).append((g, i))
+    out, group, item = {}, None, None
+    for e in entries:
+        segs = _segments([e["name"]])
+        name = segs[-1] if segs else ""
+        if name in source:
+            group, item = name, None
+            continue
+        homes = [g for g in source if name in source[g]]
+        if homes:
+            group, item = (group if group in homes else homes[0]), name
+            continue
+        if e["percent"] is None or e["percent"] >= 100:
+            continue
+        places = where.get(name, [])
+        if (group, item) in places:
+            place = (group, item)
+        elif places:
+            place = next((p for p in places if percent[p] is not None and percent[p] < 100), places[0])
+        elif item is not None and not e["covered"] and e["total"] in (None, 1):
+            place = (group, item)          # an automatic bin: no name in the sources
+        else:
+            continue                       # a total of something else (an instance, the top)
+        cases = out.setdefault(place, [])
+        if all(c["name"] != e["name"] for c in cases):
+            cases.append({"name": e["name"], "note": source[place[0]][place[1]].get(name, ""), "entry": e})
+    return out
 
 
 def _status(percent):
