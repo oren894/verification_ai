@@ -55,6 +55,7 @@ STAGE_PLAIN = {
 
 NAV_HINT = {
     "/": "What is done, what is happening, what needs you",
+    "/coverage": "How much is tested, and what is not covered yet",
     "/agents": "The team of agents and what each is doing now",
     "/doc?name=spec": "Our clean version of the spec",
     "/doc?name=al": "Every rule the block must follow",

@@ -407,6 +407,16 @@ disagrees the report wins. At the end, the AL author writes the manager's
 Implemented / Checked values into the AL; the manager checks the file and
 escalates if it still differs after a second try.
 
+### Coverage page
+
+The dashboard's **Coverage** page (`/coverage`, also in the static dashboard)
+shows the functional coverage against the goal, the share of rules fully
+covered (overall and per group), and what is not covered: every rule that never
+happened, is not measured, is missing from the report or is only partly
+covered, most important first, with the reason and its planned cases. Under it,
+the items below 100% in the newest genuine imc report. Page:
+`manager/covview.py`.
+
 ## Supervisor — nobody does what it may not
 
 Ownership (revert) and tool limits are enforced in code. After every agent run
@@ -591,6 +601,7 @@ manager/    vmanager.py (CLI), pipeline.py (flow), runner.py (one agent run),
             ownership.py, state.py, config.py (project + rules), schemas.py,
             sitefacts.py (status per AL ID for the site), supervisor.py,
             imc_report.py (Checked per AL ID from the imc report),
+            covview.py (the Coverage page),
             agents_view.py (live diagram of the agents and their messages),
             vai_sim.py (compile/simulate helper), web.py (progress page and
             dashboard), autocontinue.py (run --wait), runlock.py (one runner

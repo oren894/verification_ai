@@ -204,8 +204,8 @@ def markdown(md, anchors=False, toc=None):
 # Shell
 # ---------------------------------------------------------------------------
 NAV = [
-    ("Overview", [("/", "Progress"), ("/questions", "Questions"), ("/agents", "Agents"),
-                  ("/help", "Help & words")]),
+    ("Overview", [("/", "Progress"), ("/coverage", "Coverage"), ("/questions", "Questions"),
+                  ("/agents", "Agents"), ("/help", "Help & words")]),
     ("Documents", [("/doc?name=spec", "Verification spec"), ("/doc?name=al", "Attribute list"),
                    ("/doc?name=vp", "Verification plan"),
                    ("/doc?name=spec_decisions_trace", "Decisions in the AL"),
@@ -521,7 +521,7 @@ def progress_page(project, state, static=False, acted=False):
                 + (f"<div class='v'>{cov}%<small> / {goal}%</small></div>"
                    f"<div class='bar'><b style='width:{min(100, cov)}%'></b><em style='left:{min(100, goal)}%'></em></div>"
                    if cov is not None else "<div class='v'>—</div><div class='s'>no coverage run yet</div>")
-                + "</div>")
+                + f"<div class='s'><a href='{'#coverage' if static else '/coverage'}'>what is not covered →</a></div></div>")
     active = state.d.get("active")
     stats = (f"<div class='stats'>"
              f"<div class='stat'><div class='k'>Stages</div><div class='v'>{done}<small> / {len(stages)}</small></div>"
@@ -1109,6 +1109,13 @@ def doc_page(project, name):
 # ---------------------------------------------------------------------------
 # Reviews, supervisor, rules, runs
 # ---------------------------------------------------------------------------
+def coverage_page(project, state):
+    import covview
+    body = header("Coverage", "How much of the plan the tests have exercised, and what is still not covered.",
+                  "Overview") + covview.body(project, state)
+    return page("Coverage", body, active="/coverage", project=project, state=state)
+
+
 def reviews_page(state, project=None):
     body = header("Reviews", "Every review round: the reviewers' notes and how the author answered each one.",
                   "Review")
@@ -1280,6 +1287,7 @@ def write_static(project, state):
         return
     sections = [
         ("progress", "Progress", _main(progress_page(project, state, static=True))),
+        ("coverage", "Coverage", _main(coverage_page(project, state))),
         ("agents", "Agents", header("Agents", "Who works now and what they say to each other.", "Overview")
          + _agents_section(project, state)),
         ("spec", "Verification spec", _main(doc_page(project, "spec"))),
@@ -1456,6 +1464,8 @@ def make_handler(project_root, commands, gate=None):
                 self._send(help_page(project, state))
             elif url.path == "/doc":
                 self._send(doc_page(project, q.get("name", [""])[0]))
+            elif url.path == "/coverage":
+                self._send(coverage_page(project, state))
             elif url.path == "/reviews":
                 self._send(reviews_page(state, project))
             elif url.path == "/rules":

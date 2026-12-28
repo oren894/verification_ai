@@ -379,6 +379,13 @@ coverage. Requirements the owner set:
 - Tests: BlockDiagramTests, ModelUnderDutTests. All pass on 3.13 and 3.9.
 - Not done: busy diagrams (20+ arrows) still get crowded in the row gap.
 
+## Added: Coverage page
+
+- `manager/covview.py`, `/coverage` and a section in the static dashboard:
+  percentages, rules not covered by reason, report items below 100%.
+- Tests: `tests/test_coverage_page.py`. The report items depend on
+  `imc_report.parse`, still not tried on a real imc report.
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.
