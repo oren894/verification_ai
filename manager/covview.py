@@ -9,6 +9,7 @@ Python 3.9, standard library only.
 import html
 import math
 import os
+import time
 
 import imc_report
 import sitefacts
@@ -109,18 +110,44 @@ def body(project, state):
     cov = facts["coverage"]
     goal = cov["goal_percent"]
     items, report, why = report_items(project)
+    warn = problem_card(project, state)
     if not cov["ran"] and report is None:
-        return ("<div class='card'><div class='empty'><b>No coverage run yet</b>The percentage and what is not "
+        return warn or ("<div class='card'><div class='empty'><b>No coverage run yet</b>The percentage and what is not "
                 "covered appear here after the first coverage run (the last step, “Finish”).</div></div>")
 
-    out = CSS + "<div class='cv'>"
+    out = CSS + "<div class='cv'>" + warn
     if cov["ran"]:
         out += _rules_part(state, facts, cov, goal)
     else:
-        out += ("<div class='card warn'><b>No percentage yet.</b> A coverage report exists, but the closure step, "
-                "which sets the overall percentage and checks each rule, has not run.</div>")
+        check = state.d.get("coverage_check") or {}
+        if check.get("percent") is not None:
+            out += (f"<div class='card'><h3>Functional coverage: {pct(check['percent'])}</h3>"
+                    f"{_bar(check['percent'], goal)}<p class='muted small'>From {_esc(check['where'])}. "
+                    f"{_esc(check.get('note'))}</p></div>")
+        else:
+            out += ("<div class='card warn'><b>No percentage yet.</b> A coverage report exists, but no debug or "
+                    "closure run has read it since; the next one sets the percentage and checks each rule.</div>")
     out += _items_part(project, items, report, why)
     return out + "</div>"
+
+
+def problem(project, state):
+    """(when, what) when the last coverage step gave no report, else None."""
+    failed = imc_report.last_failure(project)
+    if failed:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(failed[0])), failed[1]
+    check = state.d.get("coverage_check") or {}
+    if check.get("problem") and "failed" not in check["problem"]:
+        return check["time"], f"{check['where']}: {check['problem']}"
+    return None
+
+
+def problem_card(project, state):
+    p = problem(project, state)
+    if not p:
+        return ""
+    return (f"<div class='card alert'><h3>The last coverage step gave no report</h3><p class='muted small'>{_esc(p[0])}"
+            f" · any numbers on this page are older</p><pre style='white-space:pre-wrap'>{_esc(p[1])}</pre></div>")
 
 
 def _rules_part(state, facts, cov, goal):
@@ -144,7 +171,8 @@ def _rules_part(state, facts, cov, goal):
            + (" · ".join(f"{n} {title.lower()}" for key, title, _ in NOT_COVERED
                          for n in [sum(1 for a in rules if a['checked'] == key)] if n) or "nothing left")
            + f"</div></div><div class='stat'><div class='k'>Coverage run</div>"
-             f"<div class='v'>{_esc(cov['iteration']) or '—'}</div><div class='s'>closure iteration"
+             f"<div class='v'>{_esc(cov['iteration']) or '—'}</div><div class='s'>"
+           + _esc(cov.get("from") or "closure iteration")
            + (f" · {len(waived)} rule(s) waived" if waived else "") + "</div></div></div>")
     if rules:
         out += (f"<div class='card'><div class='card-h'><h3>Rules fully covered, by group</h3></div>"
@@ -198,6 +226,10 @@ def _items_part(project, items, report, why):
         return out + f"<div class='card'><div class='empty'><b>Not available</b>{_esc(why)}</div></div>"
     out += (f"<p class='muted'>From the newest report, <code>{_esc(os.path.relpath(report, project.root))}</code>"
             + (f". The {MAX_ITEMS} least covered of {len(items)} are shown" if len(items) > MAX_ITEMS else "") + ".</p>")
+    _path, call = imc_report.latest_report(project)
+    for c in (call.get("reports", {}).get("configs", []) if isinstance(call, dict) else []):
+        out += (f"<p class='muted'>Configuration <code>{_esc(c['config'])}</code> ({c['runs']} runs) is a different "
+                f"model and is reported apart: <code>{_esc(os.path.relpath(c['path'], project.root))}</code></p>")
     if not items:
         return out + "<div class='card'><div class='empty'><b>Every item in the report is at 100%</b></div></div>"
     rows = [f"<tr><td style='white-space:normal' class='mono'>{_esc(name)}</td><td class='num'>{pct(e['percent'])}</td>"

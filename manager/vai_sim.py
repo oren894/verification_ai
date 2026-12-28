@@ -61,34 +61,64 @@ def resolved_filelist(project, runspace):
 # Launching
 # ---------------------------------------------------------------------------
 class Job:
-    def __init__(self, name, args, log):
+    def __init__(self, name, args, log, tool=None):
         self.name, self.args, self.log = name, args, log
+        self.tool = tool            # None = the eda rule's simulator
+        self.launch_error = ""      # why the job never started
         self.job_id, self.proc, self.done, self.launch_out = None, None, False, ""
 
 
+def tool_command(project, program):
+    """(program name, environment). A tool given with its path runs by its bare name with its
+    directory first in PATH: qrun names the grid job after the program and refuses a "/"."""
+    program = os.path.expanduser(program)
+    if "/" not in program:
+        return program, None
+    full = program if os.path.isabs(program) else project.path(program)
+    folder, name = os.path.split(os.path.normpath(full))
+    return name, dict(os.environ, PATH=folder + os.pathsep + os.environ.get("PATH", os.defpath))
+
+
 def launch(project, runspace, job):
+    """Start the job. One that does not start is done, with the reason in job.launch_error."""
+    try:
+        _launch(project, runspace, job)
+    except OSError as e:
+        job.launch_out = str(e)
+        _not_started(project, job)
+
+
+def _not_started(project, job):
+    job.done = True
+    said, _n = redact_text(job.launch_out.strip()[-1500:], project.hidden_dirs(), project.root)
+    job.launch_error = f"job `{job.name}` did not start. The launcher said: {said or 'nothing'}"
+    JOBS["error"] = job.launch_error
+
+
+def _launch(project, runspace, job):
     eda = project.rule("eda")
-    tool = [eda.get("simulator", "xrun")] + job.args
+    name, env = tool_command(project, job.tool or eda.get("simulator", "xrun"))
+    tool = [name] + job.args
     launcher = eda.get("launcher", "qrun")
     if launcher == "qrun":
         cmd = [eda["qrun_path"], "-m", str(eda.get("mem", "5G")), "-n", str(eda.get("cpus", 1))]
         if eda.get("queue"):
             cmd += ["-q", eda["queue"]]
         cmd += tool
-        p = subprocess.run(cmd, cwd=runspace, capture_output=True, text=True)
+        p = subprocess.run(cmd, cwd=runspace, capture_output=True, text=True, env=env)
         job.launch_out = p.stdout + p.stderr
         m = re.search(r"Your job (\d+)", job.launch_out)
         if not m:
-            job.done = True
+            _not_started(project, job)
             return
         job.job_id = m.group(1)
     elif launcher == "direct":
-        job.proc = subprocess.Popen(tool, cwd=runspace, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL)
+        job.proc = subprocess.Popen(tool, cwd=runspace, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     else:
         line = eda["custom_template"].replace("{cmd}", shlex.join(tool))
-        job.proc = subprocess.Popen(line, shell=True, cwd=runspace,
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        job.proc = subprocess.Popen(line, shell=True, cwd=runspace, env=env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def finished(job):
@@ -113,7 +143,7 @@ def wait_all(project, jobs, timeout):
         time.sleep(10)
     # The grid writes logs over NFS; give them time to appear.
     for j in jobs:
-        for _ in range(30):
+        for _ in range(0 if j.launch_error else 30):   # one that never started writes no log
             if os.path.exists(j.log) and os.path.getsize(j.log) > 0:
                 break
             time.sleep(2)
@@ -237,7 +267,7 @@ def sim_args(project, listf, extra):
 # Run limits: what the human allowed when the project started (rule run_limits)
 # ---------------------------------------------------------------------------
 REFUSED = 2
-JOBS = {"count": 0, "refused": ""}
+JOBS = {"count": 0, "refused": "", "error": "", "runs": []}
 
 
 def _mem_gb(text):
@@ -390,6 +420,7 @@ def main(argv=None):
             if getattr(args, "plusargs", ""):
                 extra += shlex.split(args.plusargs)
             jobs.append(Job(name, sim_args(project, listf, extra), log))
+    JOBS["runs"] = [j.name for j in jobs]
     run_jobs(project, runspace, jobs)
     results = [summarise(project, j, True) for j in jobs]
     with open(os.path.join(runspace, "logs", f"results_{stamp}.json"), "w") as f:
@@ -401,7 +432,69 @@ def main(argv=None):
     return rc
 
 
+# Options that change the elaborated model: runs that differ in them cannot be merged.
+BUILD_OPTS = ("+define+", "-define", "-defparam", "-gpg", "-generic")
+
+
+def build_config(plusargs):
+    """The build options in a call's plusargs, as one sorted string ("" = the default configuration)."""
+    out, toks = [], shlex.split(plusargs or "")
+    for i, t in enumerate(toks):
+        if t.startswith("+define+"):
+            out += ["+define+" + d for d in t[len("+define+"):].split("+") if d]
+        elif t.lower() in BUILD_OPTS and i + 1 < len(toks):
+            out.append(f"{t} {toks[i + 1]}")
+    return " ".join(sorted(set(out)))
+
+
+def _opt(args, name):
+    for i, a in enumerate(args):
+        if a == name and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith(name + "="):
+            return a[len(name) + 1:]
+    return ""
+
+
+def runs_by_config(project, runspace, runs):
+    """{configuration: [run dirs]} from the sim journal.
+
+    A call names its runs; an older entry does not, so its runs are found by test name and time."""
+    calls = []
+    path = project.path(".vai", "sim_calls.jsonl")
+    if os.path.exists(path):
+        with open(path) as f:
+            for line in f:
+                try:
+                    c = json.loads(line)
+                except ValueError:
+                    continue
+                if c.get("cmd") in ("run", "regress") and "--coverage" in c.get("args", []):
+                    calls.append(c)
+    named = {n: c for c in calls for n in c.get("runs", [])}
+    old = [c for c in calls if "runs" not in c]
+    out = {}
+    for r in runs:
+        name = os.path.basename(r)
+        call = named.get(name)
+        if call is None and old:
+            files = [r, os.path.join(runspace, "logs", f"run_{name}.log")] + glob.glob(os.path.join(r, "*"))
+            times = [os.path.getmtime(p) for p in files if os.path.exists(p)]
+            for c in old:
+                tests = (_opt(c["args"], "--test") or _opt(c["args"], "--tests")).split(",")
+                if name.rsplit("_", 1)[0] in tests and any(
+                        c.get("start", 0) - 1 <= t <= c.get("end", 0) + 1 for t in times):
+                    call = c
+        key = build_config(_opt(call["args"], "--plusargs")) if call else ""
+        out.setdefault(key, []).append(r)
+    return out
+
+
 def coverage(project, runspace, stamp):
+    """Merge and report, one imc job per build configuration.
+
+    The default configuration is the project's coverage (REPORTS summary / detail); the others
+    are a different model, so each gets a report of its own."""
     eda = project.rule("eda")
     if not eda.get("coverage_tcl_verified"):
         print("note: the eda rule's coverage_tcl has not been verified on this site's tools yet; "
@@ -409,38 +502,79 @@ def coverage(project, runspace, stamp):
     runs = sorted(glob.glob(os.path.join(runspace, "cov_work", "scope", "*")))
     runs = [r for r in runs if os.path.isdir(r) and not os.path.basename(r).startswith("vai_merged")]
     if not runs:
-        print("no coverage runs in runspace/cov_work/scope (run with --coverage first)")
+        JOBS["error"] = "no coverage runs in runspace/cov_work/scope (run with --coverage first)"
+        print(JOBS["error"])
         return 1
-    merged = f"vai_merged_{stamp}"
-    rep = os.path.join(runspace, "logs", f"coverage_{stamp}.txt")
-    detail = os.path.join(runspace, "logs", f"coverage_detail_{stamp}.txt")
-    tcl = os.path.join(runspace, "logs", f"coverage_{stamp}.tcl")
+    configs = runs_by_config(project, runspace, runs)
+    keys = sorted(configs, key=lambda k: (k != "", -len(configs[k]), k))
+    if keys[0]:
+        print(f"note: no run of the default configuration; the main report is `{keys[0]}`")
+    parts = []
+    for n, key in enumerate(keys):
+        parts.append(_coverage_job(eda, runspace, stamp + (f"_cfg{n}" if n else ""), key, configs[key]))
+    JOBS["count"] = len(parts)
+    run_jobs(project, runspace, [p["job"] for p in parts])
+    for p in parts:
+        for path in (p["job"].log, p["summary"], p["detail"]):
+            redact_log(project, path)
+
+    for p in parts[1:]:
+        if os.path.exists(p["summary"]):
+            REPORTS.setdefault("configs", []).append(
+                {"config": p["config"], "runs": p["runs"], "path": p["summary"], "sha256": _sha256(p["summary"])})
+        else:
+            print(f"note: no report for configuration `{p['config']}`: {_coverage_error(project, p['job'])}")
+    main_part = parts[0]
+    if not os.path.exists(main_part["summary"]):
+        JOBS["error"] = _coverage_error(project, main_part["job"])
+        print("COVERAGE FAILED, no report: " + JOBS["error"])
+        return 1
+    JOBS["error"] = ""
+    for key in ("summary", "detail"):
+        if os.path.exists(main_part[key]):
+            REPORTS[key] = {"path": main_part[key], "sha256": _sha256(main_part[key])}
+    for p in parts:
+        if not os.path.exists(p["summary"]):
+            continue
+        print(f"=== coverage of {p['runs']} run(s), configuration: {p['config'] or 'default'}")
+        with open(p["summary"], errors="replace") as f:
+            print(f.read())
+        if os.path.exists(p["job"].log):
+            with open(p["job"].log, errors="replace") as f:
+                for line in f:
+                    if "not merged" in line.lower():
+                        print("imc: " + line.strip())
+        print(f"report: {p['summary']}" + (f"\ndetail: {p['detail']}" if os.path.exists(p["detail"]) else "") + "\n")
+    if len(parts) > 1:
+        print("The project's coverage is the first report; the other configurations are a different model "
+              "and are not merged into it.")
+    return 0
+
+
+def _coverage_job(eda, runspace, stamp, config, runs):
+    logs = os.path.join(runspace, "logs")
+    rep = os.path.join(logs, f"coverage_{stamp}.txt")
+    detail = os.path.join(logs, f"coverage_detail_{stamp}.txt")
+    tcl = os.path.join(logs, f"coverage_{stamp}.tcl")
+    log = os.path.join(logs, f"imc_{stamp}.log")
     with open(tcl, "w") as f:
         for line in eda.get("coverage_tcl", []):
-            f.write(line.replace("{runs}", " ".join(runs)).replace("{merged}", merged)
+            f.write(line.replace("{runs}", " ".join(runs)).replace("{merged}", f"vai_merged_{stamp}")
                     .replace("{report}", rep).replace("{detail}", detail) + "\n")
         f.write("exit\n")
-    log = os.path.join(runspace, "logs", f"imc_{stamp}.log")
-    saved = eda.get("simulator")
-    eda["simulator"] = eda.get("imc", "imc")
-    job = Job("coverage", ["-exec", tcl, "-batch", "-logfile", log], log)
-    run_jobs(project, runspace, [job])
-    eda["simulator"] = saved
-    for p in (log, rep, detail):
-        redact_log(project, p)
-    if os.path.exists(rep):
-        for key, path in (("summary", rep), ("detail", detail)):
-            if os.path.exists(path):
-                REPORTS[key] = {"path": path, "sha256": _sha256(path)}
-        with open(rep, errors="replace") as f:
-            print(f.read())
-        print(f"\nreport: {rep}" + (f"\ndetail: {detail}" if os.path.exists(detail) else ""))
-        return 0
-    print(f"coverage report not produced; imc log: {log}")
-    if os.path.exists(log):
-        with open(log, errors="replace") as f:
-            print("\n".join(f.read().splitlines()[-40:]))
-    return 1
+    # imc takes one of -batch / -gui / -exec: -exec alone runs the file without a GUI.
+    return {"config": config, "runs": len(runs), "summary": rep, "detail": detail,
+            "job": Job("coverage", ["-exec", tcl, "-logfile", log], log, tool=eda.get("imc") or "imc")}
+
+
+def _coverage_error(project, job):
+    if job.launch_error:
+        return job.launch_error
+    if not os.path.exists(job.log):
+        return f"imc wrote no log ({job.log}). The launcher said: {job.launch_out.strip()[-500:] or 'nothing'}"
+    with open(job.log, errors="replace") as f:
+        tail = "\n".join(f.read().splitlines()[-40:])
+    return f"imc made no report; end of {job.log}:\n{tail}"
 
 
 REPORTS = {}  # reports this call produced, journaled with their hash
@@ -467,7 +601,8 @@ def journal(argv, rc, started):
         with open(path, "a") as f:
             f.write(json.dumps({"start": started, "end": time.time(), "cmd": cmd,
                                 "args": args, "rc": rc, "reports": REPORTS,
-                                "jobs": JOBS["count"], "refused": JOBS["refused"]}) + "\n")
+                                "jobs": JOBS["count"], "refused": JOBS["refused"],
+                                "error": JOBS["error"][:4000], "runs": JOBS["runs"]}) + "\n")
     except Exception:
         pass
 

@@ -393,12 +393,22 @@ coverage. Requirements the owner set:
   its question (older logs: the Qn named in the text, or the same spec ref).
 - Tests: `tests/test_bugs_page.py`.
 
+## Fixed: coverage merging on the ENICS site
+
+- `imc` not in PATH: tools take a full path in `eda`; qrun gets the bare name.
+- `imc -exec` without `-batch` (imc takes only one of them).
+- A job that does not start keeps the launcher's words (`error` in the journal).
+- Merge per build configuration; coverage after each debug regression; failures
+  shown on the dashboard, in `status` and in the debug report.
+- Tests: `tests/test_coverage_run.py` (fake qrun, qstat and imc).
+
 ## Not tested yet
 
 - Stages after the AL (VP, build, debug, closure) on a real spec.
 - `vai_sim.py` against real xrun via qrun (the launch/poll/log path mirrors
   what worked by hand, but has not been run through the helper).
-- `eda.coverage_tcl` (imc merge/report commands) — marked unverified.
+- `vai_sim.py coverage` end to end on the ENICS grid after the fix above (its
+  imc commands were verified by hand there).
 - The web dashboard was written last and has had only a smoke test.
 
 ## Next steps

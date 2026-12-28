@@ -516,11 +516,16 @@ def progress_page(project, state, static=False, acted=False):
     waits, open_q = _waiting_count(project, state)
     closure = state.d["stages"].get("closure", {})
     goal = project.rule("loops").get("coverage_goal_percent", 100)
+    import covview
+    cov_bad = covview.problem(project, state)
     cov = closure.get("coverage")
+    if cov is None:
+        cov = (state.d.get("coverage_check") or {}).get("percent")
     cov_card = (f"<div class='stat'><div class='k'>Functional coverage</div>"
                 + (f"<div class='v'>{cov}%<small> / {goal}%</small></div>"
                    f"<div class='bar'><b style='width:{min(100, cov)}%'></b><em style='left:{min(100, goal)}%'></em></div>"
                    if cov is not None else "<div class='v'>—</div><div class='s'>no coverage run yet</div>")
+                + ("<div class='s'><b style='color:#b91c1c'>The last coverage step failed</b></div>" if cov_bad else "")
                 + f"<div class='s'><a href='{'#coverage' if static else '/coverage'}'>what is not covered →</a></div></div>")
     active = state.d.get("active")
     stats = (f"<div class='stats'>"

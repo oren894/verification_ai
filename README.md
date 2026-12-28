@@ -422,6 +422,24 @@ covered, most important first, with the reason and its planned cases. Under it,
 the items below 100% in the newest genuine imc report. Page:
 `manager/covview.py`.
 
+### Merging coverage (`vai_sim.py coverage`)
+
+- A tool that is not in PATH is set with its full path in the `eda` rule
+  (`imc`, `simulator`); it is launched by its bare name with its folder first
+  in PATH, because `qrun` refuses a job name with a `/`. For ENICS:
+
+  ```bash
+  python3 manager/vmanager.py --project DIR rules set eda imc=/tools/cadence/VMANAGER/25.09.003/tools/bin/imc coverage_tcl_verified=true
+  ```
+
+- Runs are merged per build configuration (the `+define+` / `-defparam` options
+  of their call, from the sim journal). The default configuration is the
+  project's coverage; each other one gets its own report.
+- The debug runner runs `coverage` after each full regression. If it fails or
+  is skipped, the reason (qrun's or imc's own words) is in the journal, the
+  debug report, `status` and the dashboard; in the closure stage it stops the
+  run as an escalation.
+
 ## Supervisor — nobody does what it may not
 
 Ownership (revert) and tool limits are enforced in code. After every agent run

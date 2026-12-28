@@ -16,7 +16,9 @@
       "qrun_path": "/tools/common/wrappers/qrun",
       "cpus": 1,
       "mem": "5G",
-      "max_parallel": 10
+      "max_parallel": 10,
+      "imc": "/tools/cadence/VMANAGER/25.09.003/tools/bin/imc",
+      "coverage_tcl_verified": true
     },
     "gates": { "stages": ["al", "vp"] },
     "review": { "max_rounds": 3 },

@@ -164,6 +164,7 @@ def cmd_rules(project, state, args):
 CONDITIONS = [  # (rule, key, question, kind)
     ("eda", "launcher", "How are jobs launched: qrun / direct / custom", "str"),
     ("eda", "qrun_path", "Path of the qrun wrapper", "str"),
+    ("eda", "imc", "The imc program (full path if it is not in PATH)", "str"),
     ("eda", "queue", "Grid queue (empty = default)", "str"),
     ("eda", "cpus", "CPUs per job", "int"),
     ("eda", "mem", "Memory per job (e.g. 5G)", "str"),
@@ -442,6 +443,11 @@ def cmd_status(project, state, _args):
             extra = f" iteration {st['iteration']}"
         gate = state.d["gates"].get(sid)
         print(f"  {sid:14s} {st['status']}{extra}" + (f"  [gate: {gate}]" if gate else ""))
+    import covview
+    bad = covview.problem(project, state)
+    if bad:
+        print(f"\nCOVERAGE: the last coverage step gave no report ({bad[0]}):\n  "
+              + bad[1].replace("\n", "\n  "))
     new_ad = [d for d in state.d.get("auto_decisions", []) if not d.get("seen")]
     if new_ad:
         print(f"\nDecided without you since the last sign-off: {len(new_ad)}  "

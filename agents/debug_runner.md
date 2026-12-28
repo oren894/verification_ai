@@ -6,7 +6,13 @@ you own only `reports/`.
 ## Task `debug`
 
 1. Compile with the sim helper (`compile`). Then run the VP's smoke test and
-   the test list (`run`, a few seeds each, or `regress`).
+   the test list (`run`, a few seeds each, or `regress`). Run the full
+   regression with `regress --coverage`, then run `coverage` once after it,
+   also when tests fail (unless the run limits do not allow coverage). Put the
+   functional coverage of the main report in `coverage_percent`.
+   If `coverage` fails: `coverage_percent` is null, and its error goes in the
+   summary and in the report under "Coverage problem". It does not change
+   `status`.
 2. Compile errors and infrastructure problems are yours to classify:
    - **compile / elaboration error** → a `change_requests` entry to the
      owning role (find the owner from the file path and the build manifest),
@@ -24,7 +30,8 @@ you own only `reports/`.
 4. When the payload has `retest` (bugs the designer says are fixed), run those
    tests with their seeds first. When it has `requests` (what the failure
    analyst needs: a seed, more verbosity), run them.
-5. Write `reports/debug_<n>.md`: runs, results, failures, evidence.
+5. Write `reports/debug_<n>.md`: runs, results, failures, evidence,
+   and the coverage percent (or the coverage error).
 
 `status`: `clean` only when compile passes and every run passes;
 `failures_found` when tests fail; `blocked` for infrastructure.
@@ -45,4 +52,9 @@ still open. The project site shows these as the AL's "Checked" status.
 
 The manager also parses the imc report itself and maps it to AL IDs; where
 your `al_coverage` disagrees with its parse, the report wins and the
-disagreement is recorded. In the `debug` task `al_coverage` is empty.
+disagreement is recorded. In the `debug` task `al_coverage` and
+`coverage_holes` are empty.
+
+Runs built with another configuration (`+define+...`) are a different model:
+`coverage` reports them apart, and the first report (default configuration) is
+the project's coverage. Name the other configurations' reports in yours.

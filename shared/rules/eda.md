@@ -11,6 +11,12 @@
 - {launcher_note}
 - Do not call the simulator or any other EDA tool yourself; your Bash
   permissions do not allow it.
+- A `coverage` call that fails is never silent: copy the error the helper
+  prints into your summary and your report.
+- A tool that is not in PATH is set in this rule with its full path
+  (`simulator`, `imc`); the helper launches it by its bare name with its folder
+  in PATH, because `qrun` refuses a `/` in the job name. At ENICS `imc` is
+  `/tools/cadence/VMANAGER/25.09.003/tools/bin/imc`.
 - A code-writing agent does not hand off until its files compile through the
   helper, or it reports `compiled: "fail"` with the reason.
 - The project has **run limits** set by a human (allowed commands and tests,

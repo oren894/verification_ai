@@ -1178,6 +1178,7 @@ def debug_stage(project, state, stage_id="debug"):
                                   for b in state.d["bugs"] if b["status"] in BUG_OPEN],
                    "retest": [{"bug": b["id"], "runs": b["runs"]} for b in retest],
                    "requests": st.pop("requests", [])}
+        t0 = time.time()
         answer = call(project, state, "debug_runner",
                       f"Task `debug`, iteration {it}. Smoke test: "
                       f"{project.cfg.get('smoke_test') or 'as named in the VP'}.",
@@ -1185,6 +1186,7 @@ def debug_stage(project, state, stage_id="debug"):
         failures = answer.get("failures", [])
         st["iteration"] = it
         st["last"] = {"status": answer["status"], "failures": len(failures)}
+        check_debug_coverage(project, state, stage_id, it, answer, t0)
         for b in retest:  # the designer said fixed: closed when no failure of it is left
             if any(match_bug(state, f, ("retest",)) is b for f in failures):
                 b["status"] = "confirmed"
@@ -1223,7 +1225,51 @@ def debug_stage(project, state, stage_id="debug"):
     escalate(project, state, stage_id, f"still failing after {limit} debug iterations", st.get("last"))
 
 
+def check_debug_coverage(project, state, stage_id, it, answer, t0):
+    """After a debug run: keep its coverage percent, or make the missing report a visible problem.
+
+    A failed coverage step does not stop debugging: it is an event, a line in the debug report,
+    and a warning on the dashboard and in `status` until a coverage call passes."""
+    import imc_report
+    import supervisor
+    calls = supervisor.sim_calls(project, t0, time.time())
+    regressed = [c for c in calls if c["cmd"] == "regress" and not c.get("refused")]
+    tried = [c for c in calls if c["cmd"] == "coverage"]
+    lim = project.rule("run_limits")
+    if not tried and lim.get("enabled", True) and not (
+            lim.get("coverage_runs", True) and "coverage" in lim.get("commands", [])):
+        return                      # you do not allow coverage runs
+    if not tried and not regressed:
+        return                      # no full regression in this iteration
+    where = f"{stage_id} iteration {it}"
+    failed = imc_report.last_failure(project, since=t0 - 1)
+    if failed:
+        problem = "the coverage step failed: " + failed[1]
+    elif not tried:
+        problem = "the regression ran, but the debug runner did not run `coverage` after it"
+    else:
+        problem = ""
+    check = {"where": where, "time": time.strftime("%Y-%m-%d %H:%M"), "problem": problem,
+             "percent": None if problem else answer.get("coverage_percent")}
+    state.d["coverage_check"] = check
+    if problem:
+        state.add_event("manager", "human", "note", f"{where}: {problem}", stage=stage_id.split("_")[0])
+        print(f"     COVERAGE PROBLEM, {where}: {problem}", flush=True)
+        report = project.path("reports", f"debug_{it}.md")
+        if os.path.exists(report):
+            _append(report, f"\n## Coverage problem (added by the manager)\n\n{problem}\n")
+        return
+    st = dict(state.stage("closure"))
+    why = record_al_coverage(project, st, None, since=t0 - 1)
+    if why:
+        check["note"] = f"status per rule not updated: {why}"
+    elif check["percent"] is not None:
+        st.update(coverage=check["percent"], coverage_from=where, holes=answer.get("coverage_holes", []))
+        state.stage("closure").update(st)      # in place: the closure loop may hold this record
+
+
 def closure_stage(project, state):
+    import imc_report
     st = state.stage("closure")
     st["status"] = "in_progress"
     loops = project.rule("loops")
@@ -1236,6 +1282,15 @@ def closure_stage(project, state):
         answer = call(project, state, "debug_runner",
                       f"Task `coverage`, iteration {it}. Goal: {goal}% functional coverage.",
                       "debug", {"iteration": it}, label=f"closure:{it}")
+        failed = imc_report.last_failure(project, since=t0 - 1)
+        if failed:
+            state.d["coverage_check"] = {"where": f"closure iteration {it}", "percent": None,
+                                         "time": time.strftime("%Y-%m-%d %H:%M"),
+                                         "problem": "the coverage step failed: " + failed[1]}
+            escalate(project, state, "closure", "the coverage step failed, so there is no coverage report: "
+                     + failed[1][:300], {"error": failed[1]})
+        state.d.pop("coverage_check", None)
+        st["coverage_from"] = f"closure iteration {it}"
         st["iteration"] = it
         st["coverage"] = answer.get("coverage_percent")
         st["holes"] = answer.get("coverage_holes", [])
@@ -1272,25 +1327,30 @@ def closure_stage(project, state):
 
 
 def record_al_coverage(project, st, agent_view, since):
-    """Checked per AL ID: the manager's parse of the imc report; the agent's only as fallback."""
+    """Checked per AL ID: the manager's parse of the imc report; the agent's only as fallback.
+
+    With no agent view (None) nothing is replaced when the report cannot be parsed. Returns why it
+    could not, or None."""
     import imc_report
     import sitefacts
 
     al_ids = [a for a, r in sitefacts.parse_al(project.al_file()).items()
               if not r["removed"] and not r.get("assumption")]
     res, why = imc_report.evaluate(project, al_ids, since=since)
+    if res is None and agent_view is None:
+        return why
     if res is None:
         st["al_coverage"] = agent_view
         st["al_coverage_source"] = f"debug_runner's answer (manager could not parse: {why})"
         st["al_coverage_disagree"] = []
         print(f"     coverage per AL ID from the agent: {why}", flush=True)
-        return
+        return why
     mine = {r["al_id"]: r for r in res["al_coverage"]}
     st["al_coverage"] = res["al_coverage"]
     st["al_coverage_source"] = f"{res['report']} (parsed by the manager, {res['entries']} entries)"
     st["al_coverage_disagree"] = [
         {"al_id": a["al_id"], "agent": a["status"], "report": mine[a["al_id"]]["status"]}
-        for a in agent_view if a["al_id"] in mine and a["status"] != mine[a["al_id"]]["status"]]
+        for a in agent_view or [] if a["al_id"] in mine and a["status"] != mine[a["al_id"]]["status"]]
     if st["al_coverage_disagree"]:
         print(f"     debug_runner's per-ID coverage disagrees with the report on "
               f"{len(st['al_coverage_disagree'])} ID(s); the report wins", flush=True)

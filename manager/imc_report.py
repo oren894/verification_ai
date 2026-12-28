@@ -194,18 +194,35 @@ def sha256(path):
     return h.hexdigest()
 
 
+def _calls(project):
+    journal = project.path(".vai", "sim_calls.jsonl")
+    calls = []
+    if os.path.exists(journal):
+        with open(journal) as f:
+            for line in f:
+                try:
+                    calls.append(json.loads(line))
+                except ValueError:
+                    continue
+    return calls
+
+
+def last_failure(project, since=None):
+    """(when, why) if the newest `coverage` call failed, else None."""
+    calls = [c for c in _calls(project) if c.get("cmd") == "coverage"
+             and (since is None or c.get("start", 0) >= since)]
+    if not calls or calls[-1].get("rc") == 0:
+        return None
+    c = calls[-1]
+    return c.get("start", 0), (c.get("error") or c.get("refused")
+                               or "no reason was recorded; run `vai_sim.py coverage` again to see it")
+
+
 def latest_report(project, since=None):
     """(path, journal entry) of the newest genuine coverage report, or (None, reason)."""
-    journal = project.path(".vai", "sim_calls.jsonl")
-    if not os.path.exists(journal):
+    if not os.path.exists(project.path(".vai", "sim_calls.jsonl")):
         return None, "no sim journal"
-    calls = []
-    with open(journal) as f:
-        for line in f:
-            try:
-                calls.append(json.loads(line))
-            except ValueError:
-                continue
+    calls = _calls(project)
     calls = [c for c in calls if c.get("cmd") == "coverage" and c.get("rc") == 0
              and c.get("reports") and (since is None or c.get("start", 0) >= since)]
     if not calls:
