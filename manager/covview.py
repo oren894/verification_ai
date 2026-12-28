@@ -219,8 +219,8 @@ def al_banner(project, state, rules):
     left = sum(1 for r in rules.values() if r["checked"] not in ("hit", "waived"))
     return (f"<div class='alcov'><b class='p'>{pct(value)}</b>{_bar(value)}<label><input type='checkbox' "
             "onchange=\"document.querySelector('.sheet.al').classList.toggle('only',this.checked)\">"
-            f"Show only the {left} not fully covered</label><div class='t'>Implemented and Checked below come from "
-            "the newest coverage report. <a href='/coverage'>See the Coverage page</a></div></div>")
+            f"Show only the {left} not fully covered</label><div class='t'>Checked below comes from "
+            "the newest coverage report, Implemented from the test bench code. <a href='/coverage'>See the Coverage page</a></div></div>")
 
 
 def _places(aid, tags, missing):
